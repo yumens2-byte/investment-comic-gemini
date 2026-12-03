@@ -6,6 +6,8 @@ import re
 from datetime import date
 from pathlib import Path
 
+VERSION = "1.0.0"
+
 
 def parse_dry_run(value: str) -> bool:
     value = value.strip().lower()
@@ -36,7 +38,10 @@ def inspect_publish(episode: str | None, requested_date: str | None, channels: s
 
     requested_channels = normalize_channels(channels)
     if not episode and not requested_date:
+        # DN2026_0134: 자동 선택은 KST 당일 회차만 — 대상이 없으면 과거 행으로 넘어가지 않는다.
         episode = resolve('')['episode_id']
+        if not episode:
+            raise ValueError('No publishable episode for today')
     if episode:
         match = re.fullmatch(r'ICG-(\d{4}-\d{2}-\d{2})-(\d{3})', episode)
         if not match or int(match[2]) < 1:
