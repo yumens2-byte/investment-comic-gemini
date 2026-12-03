@@ -17,6 +17,8 @@ import sys
 import time
 from pathlib import Path
 
+VERSION = "1.0.0"
+
 
 def _ensure_repo_root_on_path() -> None:
     """Allow this script to import project packages when run as a file."""
@@ -197,6 +199,11 @@ def main() -> None:
 
     configured_dry_run = parse_dry_run(os.environ.get("DRY_RUN", "true"))
     dry_run = args.dry_run or configured_dry_run
+    logger.info(
+        "[run_publish] v%s 시작 | mode=%s | run_id=%s | sha=%s",
+        VERSION, "dry_run" if dry_run else "live", os.environ.get("GITHUB_RUN_ID", "local"),
+        os.environ.get("GITHUB_SHA", "local")[:12],
+    )
     if dry_run or args.preflight_only:
         from scripts.market_preflight import emit_report
 
@@ -210,30 +217,17 @@ def main() -> None:
             raise SystemExit(1)
         return
 
-    # episode / date 미입력 시 Supabase 최신 assembled 에피소드 자동 선택
+    # episode / date 미입력 시 KST 당일 assembled 회차만 자동 선택.
+    # DN2026_0134: 선택 규칙은 resolve_episode.select_today_target 단일 진입점에 위임한다.
     if not args.episode and not args.date:
-        from engine.common.supabase_client import icg_table as _tbl
+        from scripts.resolve_episode import select_today_target
 
-        for _status in ("assembled", "image_generated"):
-            _rows = (
-                _tbl("episode_assets")
-                .select("episode_date, episode_no")
-                .eq("status", _status)
-                .order("episode_date", desc=True)
-                .order("episode_no", desc=True)
-                .limit(1)
-                .execute()
-            )
-            if _rows.data:
-                _r = _rows.data[0]
-                _ep_date = str(_r["episode_date"])
-                _ep_no = _r.get("episode_no") or 1
-                args.episode = f"ICG-{_ep_date}-{_ep_no:03d}"
-                logger.info("[run_publish] 자동 선택: %s (status=%s)", args.episode, _status)
-                break
-        if not args.episode:
-            logger.error("실행 가능한 에피소드 없음 (assembled/image_generated 없음)")
+        _target = select_today_target()
+        if not _target["episode_id"]:
+            logger.error("자동 선택 대상 없음 (reason=%s) — 과거 회차는 --episode 로 지정",
+                         _target["reason"])
             sys.exit(1)
+        args.episode = _target["episode_id"]
 
     episode_date = args.date or _parse_date(args.episode)
 

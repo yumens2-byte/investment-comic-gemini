@@ -87,11 +87,17 @@ jobs:
         id: resolve
         env:
           INPUT_EPISODE_ID: ${{ inputs.episode_id }}
+          EVENT_NAME:       ${{ github.event_name }}
           GH_TOKEN:         ${{ secrets.GITHUB_TOKEN }}
         run: |
-          python -m scripts.resolve_episode \
-            --episode-id "$INPUT_EPISODE_ID" \
-            >> "$GITHUB_OUTPUT"
+          # DN2026_0134: 자동 선택은 KST 당일 회차만. 예약 실행은 당일 대상이 없으면
+          # episode_id 빈 값으로 성공 종료하고 publish job 은 생략된다.
+          # 옵션은 명령과 같은 줄에 둔다 (tests/test_deployment_cli_contract.py 가 CLI 와 대조).
+          if [ "$EVENT_NAME" = "schedule" ]; then
+            python -m scripts.resolve_episode --episode-id "$INPUT_EPISODE_ID" --scheduled >> "$GITHUB_OUTPUT"
+          else
+            python -m scripts.resolve_episode --episode-id "$INPUT_EPISODE_ID" >> "$GITHUB_OUTPUT"
+          fi
 
   # ──────────────────────────────────────────────
   # Job 2: 실제 SNS 발행
