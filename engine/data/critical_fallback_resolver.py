@@ -127,8 +127,12 @@ def resolve_critical_fallbacks(
     payload: dict[str, Any],
     source_status: dict[str, Any] | None = None,
     recent_snapshots: list[dict[str, Any]] | None = None,
+    no_fallback_fields: frozenset[str] | set[str] = frozenset(),
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Fill missing critical fields from allowed stale sources.
+
+    no_fallback_fields (DN2026_0138): fields that must never be copied from a
+    previous snapshot — a prior day's return or volatility is not today's value.
 
     Args:
         snapshot_date: Target snapshot date in YYYY-MM-DD format.
@@ -154,6 +158,9 @@ def resolve_critical_fallbacks(
                 logger.warning("[CriticalFallback] previous snapshot lookup failed: %s", exc)
                 recent_snapshots = []
         for field in missing_before:
+            if field in no_fallback_fields:
+                blocked_fields.append(f"{field}: stale fallback not allowed for session-bound field")
+                continue
             if field not in _FALLBACK_POLICIES:
                 blocked_fields.append(f"{field}: no fallback policy")
                 continue
