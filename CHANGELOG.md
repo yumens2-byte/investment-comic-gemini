@@ -1,3 +1,30 @@
+# 변경 이력
+
+## 2026-12-04 — 시장 데이터 세션 가드 (DN2026_0138, PR #143, main d153856)
+
+- 신규 `engine/data/market_session.py`: 뉴욕 16:15 전의 당일 봉을 진행 중으로 판정
+- `market_fetcher`: 완료 세션 값 계산, SPY·Nasdaq 세션 정렬(`align_equity_sessions`, 재조회 2회 × 20초)
+- `critical_fallback_resolver`: `no_fallback_fields` 인자 — `spy_change`·`nasdaq_change`·`vix`는 전날 스냅샷에서 복사하지 않음(enforce)
+- `check_major_event_gate`: 직전 회차와 같은 세션이면 `same_session_as_previous`로 유료 단계 생략(enforce)
+- 신규 Variable `MARKET_SESSION_GUARD_MODE` (`shadow`·`enforce`, 미등록 시 `shadow`). shadow는 기존 값으로 진행하고 판정만 `data_quality.market_session`에 기록
+- 테스트: ruff 0건, pytest 2057 passed × 2 (신규 53건)
+- 문서: [docs/MARKET_SESSION_GUARD_2026-12-04.md](docs/MARKET_SESSION_GUARD_2026-12-04.md)
+
+## 2026-12-04 — 운영 DB 정리 (DN2026_0137)
+
+- 과거 미발행 `assembled` 회차 5건(2026-04-16 #3, 05-02, 05-04, 05-10, 10-20)의 `episode_assets.status`를 `discarded`로 변경. 코드 변경 없음
+
+## 2026-12-03 — Publish SNS 발행 대상 날짜 가드 (DN2026_0134, PR #142, main fab0e9c)
+
+- 발행 대상 자동 선택을 KST 당일 회차로 제한. 선택 로직을 `scripts/resolve_episode.select_today_target`으로 통합
+- `resolve_episode --scheduled`: 당일 행 없음·당일 발행 완료는 성공 종료, 당일 미완성 상태는 실패 종료
+- `run_publish` 무입력 실행의 `image_generated` 자동 선택 제거
+- `resolve_episode`·`run_publish`·`publish_preflight`에 `VERSION` 상수와 시작 로그 추가
+- 테스트: ruff 0건, pytest 2004 passed × 2 (신규 31건)
+- 문서: [docs/PUBLISH_TARGET_DATE_GUARD_2026-12-03.md](docs/PUBLISH_TARGET_DATE_GUARD_2026-12-03.md)
+
+---
+
 # ICG Character Engine v1.0.0 — 릴리즈 노트
 
 ## 날짜: 2026-04-22

@@ -400,3 +400,12 @@ CRITICAL market data missing (STEP_2 date=2026-06-20): ['vix']
 - 저장된 snapshot에 fallback metadata가 포함된다.
 - 기존 품질 테스트와 신규 fallback 테스트가 모두 통과한다.
 - 운영자가 run log만 보고 어떤 필드가 어떤 source로 보정됐는지 확인할 수 있다.
+
+## 15. 갱신 (2026-12-04, DN2026_0138)
+
+- `resolve_critical_fallbacks`에 `no_fallback_fields` 인자를 추가했다. 기본값은 빈 집합이라 기존 동작과 같다.
+- `MARKET_SESSION_GUARD_MODE=enforce`에서는 `spy_change`·`nasdaq_change`·`vix`를 이 인자로 넘겨
+  전날 스냅샷 복사를 막는다. 전날의 등락률과 변동성은 오늘 값이 아니기 때문이다.
+  이 세 필드가 비면 `blocked_fields`에 사유가 남고 STEP 2가 차단된다.
+- shadow(기본)에서는 기존 필드별 허용 기간 정책이 그대로 적용된다.
+- 상세: [MARKET_SESSION_GUARD_2026-12-04.md](MARKET_SESSION_GUARD_2026-12-04.md)

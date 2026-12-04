@@ -1,5 +1,7 @@
 # Publish SNS dry-run safety (2026-10-01)
 
+> Update 2026-12-03 (DN2026_0134): empty episode input no longer selects the latest assembled record. Automatic selection is limited to today's KST episode; see [PUBLISH_TARGET_DATE_GUARD_2026-12-03.md](../PUBLISH_TARGET_DATE_GUARD_2026-12-03.md). The text below describes the 2026-10-01 state.
+
 Incident run 36879164612 used main 33d50f5. Unlike Run Market, Publish SNS still forced DRY_RUN=false in both jobs. Empty episode input selected the latest assembled record, ICG-2026-05-10-001, rather than today's published episode. Stored slides_run_id 25612257494 contained zero downloadable artifacts; download-artifact succeeded with zero matches. Slide validation stopped before publication claim or comic transmission; run_logs and the failure notification had already been written/sent.
 
 Publish SNS now offers dry_run=auto/true/false. auto and scheduled runs resolve DRY_RYN, then DRY_RUN, then false. Explicit true/false overrides only that dispatch. A malformed boolean fails closed. A true secret also places scheduled Publish SNS in dry mode; set false for real operation. YES confirmation is required for live manual dispatch, while dry inspection does not require YES. Inputs enter shell commands through quoted environment variables.
