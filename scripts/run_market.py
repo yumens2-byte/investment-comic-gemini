@@ -441,6 +441,29 @@ def _load_recent_outcomes(episode_date: str, limit: int = 3) -> list[str]:
         return []
 
 
+def _previous_market_session(episode_date: str, logger_inst) -> str | None:
+    """직전 스냅샷의 기준 세션 (DN2026_0138). 조회 실패는 판정 불가(None)로 두고 진행한다."""
+    try:
+        from engine.common.supabase_client import icg_table
+        from engine.data import market_session
+
+        rows = (
+            icg_table("daily_snapshots")
+            .select("snapshot_date,data_quality")
+            .lt("snapshot_date", episode_date)
+            .order("snapshot_date", desc=True)
+            .limit(1)
+            .execute()
+        ).data
+        if isinstance(rows, list) and rows and isinstance(rows[0], dict):
+            return market_session.previous_session_from_quality(rows[0].get("data_quality"))
+    except Exception as exc:
+        logger_inst.warning(
+            "STEP_2", f"[MarketSession] 직전 세션 조회 실패 — 반복 판정 생략: {type(exc).__name__}",
+        )
+    return None
+
+
 def step_data(episode_date: str, logger_inst) -> None:
     """STEP 2: 시장 데이터 수집 → icg.daily_snapshots."""
     ts = logger_inst.step_start("STEP_2", "데이터 수집")
@@ -450,6 +473,7 @@ def step_data(episode_date: str, logger_inst) -> None:
             feargreed_fetcher,
             fred_fetcher,
             market_fetcher,
+            market_session,
             sentiment_fetcher,
         )
         from engine.data.critical_fallback_resolver import resolve_critical_fallbacks
@@ -459,9 +483,27 @@ def step_data(episode_date: str, logger_inst) -> None:
             upsert_payload,
         )
 
+        # DN2026_0138: 미국 정규장 세션 가드. shadow 는 판정만 기록하고 값은 기존 방식 그대로다.
+        _session_mode = market_session.guard_mode()
+        _session_enforce = _session_mode == "enforce"
+        logger_inst.info(
+            "STEP_2",
+            f"[MarketSession] v{market_session.VERSION} mode={_session_mode}",
+        )
+
         source_status: dict = {}
         fred = fred_fetcher.fetch_all(episode_date, source_status=source_status)
-        market = market_fetcher.fetch_all(episode_date, source_status=source_status)
+        market = market_fetcher.fetch_all(
+            episode_date, source_status=source_status, completed_only=_session_enforce,
+        )
+        if _session_enforce:
+            _alignment = market_fetcher.align_equity_sessions(market, source_status)
+            logger_inst.info(
+                "STEP_2",
+                f"[MarketSession] equity alignment aligned={_alignment.get('aligned')} "
+                f"refetches={_alignment.get('refetches')} "
+                f"mismatched={','.join(_alignment.get('mismatched', [])) or 'none'}",
+            )
 
         # 실시간 매크로 오버라이드: FRED 발표 지연(1~수영업일) 보정.
         # yfinance 값이 있으면 우선, 실패 시 FRED 값 유지 (fallback 체인 유지).
@@ -485,6 +527,23 @@ def step_data(episode_date: str, logger_inst) -> None:
                     "STEP_2",
                     f"[MacroOverride] {_col}: FRED {float(_old):.4f} → yfinance {_val:.4f}",
                 )
+
+        if _session_enforce:
+            # VIX 는 주식 지수와 같은 세션일 때만 쓴다. yfinance 가 그 세션을 못 주면
+            # 지연 발표되는 FRED 값이 남는데, 세션이 다르면 결측으로 돌려 게이트에서 멈춘다.
+            _equity_session = market_fetcher.matched_equity_session(source_status)
+            _vix_session = market_session.session_of(source_status.get("vix"), completed=False)
+            if _equity_session is not None and _vix_session != _equity_session:
+                logger_inst.warning(
+                    "STEP_2",
+                    f"[MarketSession] vix 세션 불일치 — 결측 처리 "
+                    f"(기준 {_equity_session}, 보유 {_vix_session})",
+                )
+                fred["vix"] = None
+                source_status["vix"] = {
+                    **(source_status.get("vix") or {}), "status": "session_mismatch",
+                    "value": None, "required_session_date": _equity_session,
+                }
 
         fg = feargreed_fetcher.fetch_all(episode_date, source_status=source_status)
         crypto = crypto_fetcher.fetch_all(episode_date)
@@ -525,6 +584,23 @@ def step_data(episode_date: str, logger_inst) -> None:
             snapshot_date=episode_date,
             payload=snapshot_payload,
             source_status=source_status,
+            no_fallback_fields=(
+                market_session.NO_STALE_FALLBACK_FIELDS if _session_enforce else frozenset()
+            ),
+        )
+        data_quality["market_session"] = market_session.evaluate(
+            source_status,
+            mode=_session_mode,
+            previous_session=_previous_market_session(episode_date, logger_inst),
+        )
+        _ms = data_quality["market_session"]
+        logger_inst.info(
+            "STEP_2",
+            f"[MarketSession] session={_ms['effective_session_date']} "
+            f"completed={_ms['completed_session_date']} "
+            f"dropped_in_progress={_ms['in_progress_bar_dropped']} "
+            f"match={_ms['equity_session_match']} repeat={_ms['repeat_of_previous']} "
+            f"would_block={_ms['would_block']} would_skip={_ms['would_skip']}",
         )
         resolved_payload["data_quality"] = data_quality
 

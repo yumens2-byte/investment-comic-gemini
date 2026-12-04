@@ -17,17 +17,20 @@ yfinance 기반 시장 지표 수집.
 from __future__ import annotations
 
 import logging
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from concurrent.futures import TimeoutError as FuturesTimeoutError
-from datetime import date
+from datetime import date, datetime
 from math import isfinite
 
 import pandas as pd
 import requests
 
 from engine.common.retry import api_retry
-from engine.data import yfinance_client
+from engine.data import market_session, yfinance_client
 from engine.data.source_provenance import provenance
+
+VERSION = "1.1.0"
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +38,10 @@ logger = logging.getLogger(__name__)
 _TICKER_TIMEOUT_SEC = 12
 # 전체 병렬 수집 최대 대기 시간 (초)
 _TOTAL_TIMEOUT_SEC = 45
+# DN2026_0138: 정규장 세션 가드 대상(미국 주식 지수). BTC·환율은 24시간 시장이라 제외.
+_EQUITY_TICKERS = {"spy_change": "SPY", "nasdaq_change": "^IXIC"}
+_SESSION_REFETCH_ATTEMPTS = 2
+_SESSION_REFETCH_WAIT_SEC = 20.0
 
 
 @api_retry(max_attempts=3, min_wait=1.0, max_wait=10.0)
@@ -76,10 +83,38 @@ def _extract_closes(data: pd.DataFrame, ticker: str) -> pd.Series:
     return data["Close"].dropna()
 
 
-def _fetch_ticker_safe(ticker: str, period: str = "5d", *, with_source: bool = False, session_date: str | None = None) -> dict:
+def _close_values(closes: pd.Series) -> tuple[float, float | None, float | None]:
+    curr = float(closes.iloc[-1])
+    prev = None
+    pct = None
+    if len(closes) >= 2:
+        prev = float(closes.iloc[-2])
+        pct = round((curr - prev) / prev * 100, 4) if prev != 0 else 0.0
+    return curr, prev, pct
+
+
+def _completed_view(closes: pd.Series, now: datetime | None) -> tuple[pd.Series, bool]:
+    """DN2026_0138: 진행 중인 당일 봉을 뺀 완료 세션만 남긴다."""
+    if not closes.empty and market_session.is_in_progress(closes.index[-1].date(), now):
+        return closes.iloc[:-1], True
+    return closes, False
+
+
+def _fetch_ticker_safe(
+    ticker: str,
+    period: str = "5d",
+    *,
+    with_source: bool = False,
+    session_date: str | None = None,
+    completed_only: bool = False,
+    now: datetime | None = None,
+) -> dict:
     """
     yfinance 단일 티커 수집. timeout + MultiIndex 대응.
     데이터 부족/일시 장애는 3회 재시도 후 None 딕셔너리 반환.
+
+    completed_only=True (DN2026_0138): 진행 중인 당일 봉을 버리고 완료 세션 종가만 쓴다.
+    with_source=True 면 적용 여부와 무관하게 완료 세션 기준 값도 "completed" 로 함께 돌려준다.
     """
     try:
         data = _download_ticker(ticker, period)
@@ -94,13 +129,14 @@ def _fetch_ticker_safe(ticker: str, period: str = "5d", *, with_source: bool = F
         if closes.empty:
             raise ValueError(f"close rows missing for {ticker}")
 
-        curr = float(closes.iloc[-1])
-        prev = None
-        pct = None
-        if len(closes) >= 2:
-            prev = float(closes.iloc[-2])
-            pct = round((curr - prev) / prev * 100, 4) if prev != 0 else 0.0
-        else:
+        done, dropped = _completed_view(closes, now)
+        if completed_only:
+            if done.empty:
+                raise ValueError("completed market session missing")
+            closes = done
+
+        curr, prev, pct = _close_values(closes)
+        if prev is None:
             logger.warning(
                 "[yfinance] %s close row가 1개뿐이라 pct_change는 None 처리",
                 ticker,
@@ -110,6 +146,14 @@ def _fetch_ticker_safe(ticker: str, period: str = "5d", *, with_source: bool = F
         if with_source:
             result["source_session"] = closes.index[-1]
             result["previous_session"] = closes.index[-2] if len(closes) >= 2 else None
+            if not done.empty:
+                done_curr, done_prev, done_pct = _close_values(done)
+                result["completed"] = {
+                    "close": done_curr, "prev_close": done_prev, "pct_change": done_pct,
+                    "session": done.index[-1],
+                    "previous_session": done.index[-2] if len(done) >= 2 else None,
+                    "in_progress_bar_dropped": dropped,
+                }
         return result
 
     except Exception as exc:
@@ -173,9 +217,93 @@ def fetch_macro_overrides(*, source_status: dict | None = None, vix_session: str
     return result
 
 
-def fetch_all(target_date: str | None = None, *, source_status: dict | None = None) -> dict[str, float | None]:
+def _session_iso(stamp) -> str | None:
+    return stamp.date().isoformat() if hasattr(stamp, "date") else None
+
+
+def _market_provenance(key: str, ticker: str, field: str, data: dict, value) -> dict:
+    """수집 결과 1건의 출처 메타. 주식 지수에는 완료 세션 기준 값도 함께 남긴다(DN2026_0138)."""
+    previous = data.get("previous_session")
+    extra: dict = {}
+    completed = data.get("completed")
+    if key in _EQUITY_TICKERS and isinstance(completed, dict):
+        extra["completed_session"] = {
+            "market_session_date": _session_iso(completed.get("session")),
+            "previous_session_date": _session_iso(completed.get("previous_session")),
+            "value": completed.get(field),
+            "in_progress_bar_dropped": bool(completed.get("in_progress_bar_dropped")),
+        }
+    return provenance(
+        field=key, provider=data.get("source_provider", "yfinance"), instrument=ticker, value=value,
+        status="invalid_calculation" if field == "pct_change" and value is not None and
+        (data.get("prev_close") is None or not isfinite(data["prev_close"]) or data["prev_close"] <= 0) else "ok",
+        session=data.get("source_session"),
+        market_domain="crypto" if key == "btc_usd" else "market",
+        calculation="close_to_close_percent" if "change" in key else "close",
+        previous_session_date=_session_iso(previous),
+        **extra,
+    )
+
+
+def align_equity_sessions(
+    market: dict,
+    source_status: dict,
+    *,
+    attempts: int = _SESSION_REFETCH_ATTEMPTS,
+    wait_sec: float = _SESSION_REFETCH_WAIT_SEC,
+    sleep=time.sleep,
+    now: datetime | None = None,
+) -> dict:
+    """DN2026_0138 (enforce 전용): SPY·Nasdaq 을 같은 완료 세션으로 맞춘다.
+
+    뒤처진 종목만 정해진 횟수만큼 다시 받고, 끝까지 따라오지 못하면 그 종목 값을
+    결측으로 돌려 CriticalDataGate 가 실행을 멈추게 한다. 오래된 세션 값을 최신 세션
+    값과 섞어 발행하지 않는다(STD-DATA-03). 대기 상한 = attempts × wait_sec.
+    """
+    def sessions() -> dict[str, str | None]:
+        return {key: market_session.session_of(source_status.get(key), completed=False)
+                for key in _EQUITY_TICKERS}
+
+    current = sessions()
+    known = [value for value in current.values() if value]
+    if len(known) < len(_EQUITY_TICKERS):
+        return {"aligned": False, "refetches": 0, "reason": "session_unknown"}
+    target = max(known)
+    lagging = [key for key, value in current.items() if value != target]
+    refetches = 0
+    while lagging and refetches < attempts:
+        refetches += 1
+        sleep(wait_sec)
+        for key in list(lagging):
+            ticker = _EQUITY_TICKERS[key]
+            data = _fetch_ticker_safe(ticker, "5d", with_source=True, completed_only=True, now=now)
+            if _session_iso(data.get("source_session")) != target:
+                continue
+            market[key] = data.get("pct_change")
+            source_status[key] = _market_provenance(key, ticker, "pct_change", data, market[key])
+            lagging.remove(key)
+            logger.info("[MarketSession] %s 재조회로 세션 %s 확보 (시도 %d)", ticker, target, refetches)
+    for key in lagging:
+        logger.warning("[MarketSession] %s 세션 불일치 — 결측 처리 (기준 %s, 보유 %s)",
+                       _EQUITY_TICKERS[key], target, current[key])
+        market[key] = None
+        source_status[key] = {**(source_status.get(key) or {}), "status": "session_mismatch",
+                              "value": None, "required_session_date": target}
+    return {"aligned": not lagging, "refetches": refetches, "target_session": target,
+            "mismatched": sorted(lagging)}
+
+
+def fetch_all(
+    target_date: str | None = None,
+    *,
+    source_status: dict | None = None,
+    completed_only: bool = False,
+    now: datetime | None = None,
+) -> dict[str, float | None]:
     """
     모든 시장 지표 병렬 수집.
+
+    completed_only=True (DN2026_0138): SPY·Nasdaq 은 완료된 정규장 세션 종가만 사용한다.
 
     ThreadPoolExecutor로 4개 티커를 동시에 수집.
     전체 최대 대기 시간: _TOTAL_TIMEOUT_SEC (45초)
@@ -196,8 +324,14 @@ def fetch_all(target_date: str | None = None, *, source_status: dict | None = No
 
     # 병렬 수집 — TimeoutError 발생 시 None fallback 처리
     with ThreadPoolExecutor(max_workers=4) as executor:
+        def _options(key: str) -> dict:
+            options: dict = {"with_source": True} if source_status is not None else {}
+            if key in _EQUITY_TICKERS:
+                options.update(completed_only=completed_only, now=now)
+            return options
+
         future_map = {
-            executor.submit(_fetch_ticker_safe, ticker, period, **({"with_source": True} if source_status is not None else {})): (key, ticker, field)
+            executor.submit(_fetch_ticker_safe, ticker, period, **_options(key)): (key, ticker, field)
             for key, ticker, period, field in tasks
         }
 
@@ -209,16 +343,7 @@ def fetch_all(target_date: str | None = None, *, source_status: dict | None = No
                     value = data.get(field)
                     result[key] = value
                     if source_status is not None:
-                        previous = data.get("previous_session")
-                        source_status[key] = provenance(
-                            field=key, provider=data.get("source_provider", "yfinance"), instrument=ticker, value=value,
-                            status="invalid_calculation" if field == "pct_change" and value is not None and
-                            (data.get("prev_close") is None or not isfinite(data["prev_close"]) or data["prev_close"] <= 0) else "ok",
-                            session=data.get("source_session"),
-                            market_domain="crypto" if key == "btc_usd" else "market",
-                            calculation="close_to_close_percent" if "change" in key else "close",
-                            previous_session_date=previous.date().isoformat() if hasattr(previous, "date") else None,
-                        )
+                        source_status[key] = _market_provenance(key, ticker, field, data, value)
                     if value is not None:
                         if "change" in key:
                             logger.info("[yfinance] %s change=%.2f%%", ticker, value)
