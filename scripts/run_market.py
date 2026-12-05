@@ -441,6 +441,43 @@ def _load_recent_outcomes(episode_date: str, limit: int = 3) -> list[str]:
         return []
 
 
+def _story_direction_shadow(ctx: dict, logger_inst) -> dict:
+    """DN2026_0141: 스토리 방향 shadow 기록. 실패해도 회차 진행을 막지 않는다.
+
+    ctx 의 다른 값(회차 종류·빌런·전투 결과)은 읽기만 하고 바꾸지 않는다.
+    """
+    try:
+        from engine.analysis.reader import get_market_history
+        from engine.narrative import story_direction
+
+        battle_result = ctx.get("battle_result") or {}
+        record = story_direction.evaluate(
+            get_market_history(story_direction.HISTORY_ROWS),
+            mode=story_direction.direction_mode(),
+            snapshot_date=str((ctx.get("_snapshot_row") or {}).get("snapshot_date") or "")[:10]
+            or None,
+            legacy={
+                "event_type": ctx.get("event_type"),
+                "episode_type": ctx.get("episode_type_v3"),
+                "scenario_type": ctx.get("scenario_type"),
+                "villain_id": ctx.get("villain_id"),
+                "outcome": battle_result.get("outcome"),
+                "balance": battle_result.get("balance"),
+            },
+        )
+        logger_inst.info(
+            "STEP_3",
+            f"[StoryDirection] v{story_direction.VERSION} mode={record['mode']} "
+            f"status={record['status']} kind={record.get('kind')} "
+            f"driver={record.get('driver')} intensity={record.get('intensity')} "
+            f"reason={record.get('programming_reason')} applied={record['applied']}",
+        )
+        return record
+    except Exception as exc:  # shadow 기록은 본 흐름을 막지 않는다
+        logger_inst.warning("STEP_3", f"[StoryDirection] shadow 기록 실패 (진행): {exc}")
+        return {"status": "error", "applied": False, "error": type(exc).__name__}
+
+
 def _previous_market_session(episode_date: str, logger_inst) -> str | None:
     """직전 스냅샷의 기준 세션 (DN2026_0138). 조회 실패는 판정 불가(None)로 두고 진행한다."""
     try:
@@ -1414,6 +1451,9 @@ def step_analysis(episode_date: str, logger_inst) -> dict:
                     "STEP_3",
                     f"[NarrativeContext] 생성 실패 (파이프라인 계속): {_ctx_exc}",
                 )
+
+        # ── DN2026_0141: 스토리 방향 shadow 기록 (기존 결정은 바꾸지 않는다) ──────
+        ctx["story_direction"] = _story_direction_shadow(ctx, logger_inst)
 
         # ── Hybrid 설계: ctx를 DB에 저장 (narrative/persist/image 독립 실행 대비) ──
         try:
