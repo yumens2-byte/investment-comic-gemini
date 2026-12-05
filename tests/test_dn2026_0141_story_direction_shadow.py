@@ -174,6 +174,18 @@ def test_level_driver_uses_change_against_previous_session():
     assert result["intensity"] == pytest.approx(5.0, rel=0.05)
 
 
+def test_equity_change_comes_from_the_index_that_drove_intensity():
+    """SPY +0.2, Nasdaq −3.0 이면 주식 지표를 움직인 것은 Nasdaq 하락이다(PR #146 리뷰)."""
+    rows = _flat_history(30) + [_row("2026-03-01", 0.2, nasdaq_change=-3.0)]
+    sessions = mi.build_sessions(rows)
+    result = mi.score(sessions, len(sessions) - 1)
+    assert result["driver"] == "equity"
+    assert result["changes"]["equity"] == -3.0
+    record = sd.evaluate(rows, mode="shadow")
+    assert record["driver_adverse"] is True
+    assert record["spy_z"] == pytest.approx(0.2)  # 결과는 여전히 SPY 기준
+
+
 # ── T-04 등급 경계 ────────────────────────────────────────────────────────────
 
 

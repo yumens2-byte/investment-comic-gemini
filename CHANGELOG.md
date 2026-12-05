@@ -4,6 +4,7 @@
 
 - `story_direction` v1.1.0: 전투 결과를 SPY 상대 강도의 대칭 구간으로 판정(±1.5 승·패, ±0.5 전술 승리·빌런 일시 우세, 붕괴는 −3.0 미만만). Notion 전투 상수를 읽지 않음
 - 기록 항목 `driver_adverse` 추가, `balance` 제거
+- `market_intensity` 1.0.1: 주식 지표의 변화 값은 SPY·Nasdaq 중 강도가 큰 쪽 것을 기록
 - shadow 기록 실패 로그에 예외 원문 대신 형식 이름만 출력
 - 기존 회차 결정·전투 결과·발행물 변화 없음(shadow)
 
