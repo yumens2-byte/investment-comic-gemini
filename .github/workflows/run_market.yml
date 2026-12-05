@@ -150,6 +150,8 @@ jobs:
       FORCE_RUN: ${{ inputs.force || 'false' }}
       # DN2026_0138: 미국 정규장 세션 가드 (shadow=판정만 기록, enforce=적용). 미등록 시 shadow.
       MARKET_SESSION_GUARD_MODE: ${{ vars.MARKET_SESSION_GUARD_MODE || 'shadow' }}
+      # DN2026_0141: 스토리 방향(시장 강도·주간 편성). 1단계는 기록만 한다. 미등록 시 shadow.
+      STORY_DIRECTION_MODE: ${{ vars.STORY_DIRECTION_MODE || 'shadow' }}
       SCENARIO_V2_ENABLED: ${{ (inputs.scenario_v2 != '' && inputs.scenario_v2 != 'auto') && inputs.scenario_v2 || vars.SCENARIO_V2_ENABLED || 'false' }}
       EPISODE_TYPE_V3_ENABLED: ${{ (inputs.episode_type_v3 != '' && inputs.episode_type_v3 != 'auto') && inputs.episode_type_v3 || vars.EPISODE_TYPE_V3_ENABLED || 'false' }}
       ARC_STATE_V3_ENABLED: ${{ (inputs.arc_state_v3 != '' && inputs.arc_state_v3 != 'auto') && inputs.arc_state_v3 || vars.ARC_STATE_V3_ENABLED || 'false' }}

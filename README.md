@@ -12,6 +12,7 @@
 
 - [Publish SNS 발행 대상 날짜 가드](docs/PUBLISH_TARGET_DATE_GUARD_2026-12-03.md) — 자동 선택은 KST 당일 회차만
 - [시장 데이터 세션 가드](docs/MARKET_SESSION_GUARD_2026-12-04.md) — 완료 세션·세션 일치·같은 세션 반복 (기본 shadow)
+- [스토리 방향 1단계](docs/STORY_DIRECTION_SHADOW_2026-12-05.md) — 시장 강도·주간 편성 판정 기록 (shadow, 발행물 변화 없음)
 - [CRITICAL 데이터 fallback 설계](docs/RUN_MARKET_CRITICAL_DATA_FALLBACK_DESIGN_2026-06-20.md)
 - [Publish SNS dry-run 안전장치](docs/webtoon-quality/publish-sns-dry-run-v3.md)
 - [미국시장 Invest Universe 스토리·캐릭터 동작 품질 고도화 상세 분석](docs/US_INVEST_UNIVERSE_STORY_ACTION_QUALITY_AUDIT_2026-08-23.md)
