@@ -61,7 +61,8 @@ def build_sessions(rows: list[dict]) -> list[dict]:
 
     같은 세션이 두 번 들어온 경우(월요일 실행 등)를 한 세션으로 본다. 세션 날짜가 양쪽에
     있으면 그것으로, 세션 날짜가 없는 과거 행은 SPY·Nasdaq 등락률이 직전과 같으면 같은
-    세션으로 판단한다. SPY 등락률이 없는 행은 세션으로 세지 않는다.
+    세션으로 판단한다. 한 세션에 스냅샷이 여럿이면 지표 값은 가장 나중 것을 쓴다.
+    SPY 등락률이 없는 행은 세션으로 세지 않는다.
     """
     ordered = sorted(
         (r for r in rows if r.get("snapshot_date")), key=lambda r: str(r["snapshot_date"])
@@ -85,7 +86,10 @@ def build_sessions(rows: list[dict]) -> list[dict]:
             else:
                 same = False
             if same:
+                # 같은 세션의 나중 스냅샷이 더 확정된 값이다(먼저 온 값은 장중 수집일 수 있다).
+                # 결측으로는 덮어쓰지 않는다.
                 prev["snapshot_dates"].append(snapshot_date)
+                prev.update({col: val for col, val in values.items() if val is not None})
                 continue
         sessions.append({"snapshot_dates": [snapshot_date], "session_date": session_date, **values})
     return sessions

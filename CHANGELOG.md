@@ -7,7 +7,7 @@
 - 신규 `engine/narrative/story_direction.py`: 주도 지표별 빌런, SPY 방향 기반 결과, 기록 조립
 - `engine/analysis/reader.get_market_history`, `scripts/run_market._story_direction_shadow`: STEP 3에서 계산해 `analysis_ctx_json.story_direction`에 기록
 - 신규 Variable `STORY_DIRECTION_MODE` (`shadow`·`enforce`, 미등록 시 `shadow`). 1단계는 어느 값이든 기존 회차 결정·전투 결과를 바꾸지 않음
-- 테스트: ruff 0건, pytest 2114 passed × 2 (신규 57건, 운영 197행 재생 포함)
+- 테스트: ruff 0건, pytest 2116 passed × 2 (신규 59건, 운영 197행 재생 포함)
 - 문서: [docs/STORY_DIRECTION_SHADOW_2026-12-05.md](docs/STORY_DIRECTION_SHADOW_2026-12-05.md)
 
 ## 2026-12-04 — 시장 데이터 세션 가드 (DN2026_0138, PR #143, main d153856)

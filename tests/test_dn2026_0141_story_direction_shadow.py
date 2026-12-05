@@ -93,6 +93,25 @@ def test_legacy_rows_without_session_merge_on_identical_equity_returns():
         ["2026-05-02", "2026-05-03"], ["2026-05-05"]]
 
 
+def test_later_snapshot_of_same_session_supersedes_earlier_values():
+    """10-17(장중)·10-19 는 같은 10-16 세션이다. 나중 값이 확정 값이다(PR #145 리뷰)."""
+    rows = [r for r in _operational_rows() if r["snapshot_date"] <= "2026-10-19"]
+    latest = mi.build_sessions(rows)[-1]
+    assert latest["snapshot_dates"] == ["2026-10-17", "2026-10-19"]
+    assert latest["spy_change"] == -1.1065
+    record = sd.evaluate(rows, mode="shadow", snapshot_date="2026-10-19",
+                         outcome_resolver=_fallback_outcome)
+    assert record["spy_z"] == pytest.approx(-1.861, abs=0.001)
+    assert record["repeat_of_previous_session"] is True
+
+
+def test_later_snapshot_does_not_overwrite_with_missing_values():
+    rows = [_row("2026-12-05", 0.5, session="2026-12-04", vix=21.0),
+            _row("2026-12-07", 0.6, session="2026-12-04", vix=None)]
+    session = mi.build_sessions(rows)[0]
+    assert (session["spy_change"], session["vix"]) == (0.6, 21.0)
+
+
 def test_different_recorded_sessions_stay_separate_even_with_equal_values():
     rows = [_row("2026-12-02", 0.5, session="2026-12-01"),
             _row("2026-12-03", 0.5, session="2026-12-02")]
@@ -384,12 +403,12 @@ def test_operational_replay_matches_design_report():
     scored = mi.score_all(sessions)
     slots = pg.program(scored)
     assert (len(sessions), len(scored)) == (174, 154)
-    assert Counter(s["kind"] for s in slots) == {"BATTLE": 22, "SKIRMISH": 55, "OBSERVE": 77}
+    assert Counter(s["kind"] for s in slots) == {"BATTLE": 22, "SKIRMISH": 53, "OBSERVE": 79}
     assert Counter(s["reason"] for s in slots if s["reason"] != pg.REASON_INTENSITY) == {
-        pg.REASON_NO_VILLAIN: 7, pg.REASON_ACTION_FLOOR: 2}
+        pg.REASON_NO_VILLAIN: 8, pg.REASON_ACTION_FLOOR: 2}
 
     window = [(a, b) for a, b in zip(scored, slots) if a["snapshot_dates"][0] >= "2026-10-21"]
-    assert Counter(b["kind"] for _, b in window) == {"BATTLE": 9, "SKIRMISH": 11, "OBSERVE": 11}
+    assert Counter(b["kind"] for _, b in window) == {"BATTLE": 9, "SKIRMISH": 10, "OBSERVE": 12}
 
     weeks: dict = {}
     for session, slot in zip(scored, slots):
