@@ -474,7 +474,10 @@ def _story_direction_shadow(ctx: dict, logger_inst) -> dict:
         )
         return record
     except Exception as exc:  # shadow 기록은 본 흐름을 막지 않는다
-        logger_inst.warning("STEP_3", f"[StoryDirection] shadow 기록 실패 (진행): {exc}")
+        # 예외 원문은 DB 오류 문구를 담을 수 있어 형식 이름만 남긴다.
+        logger_inst.warning(
+            "STEP_3", f"[StoryDirection] shadow 기록 실패 (진행): {type(exc).__name__}"
+        )
         return {"status": "error", "applied": False, "error": type(exc).__name__}
 
 

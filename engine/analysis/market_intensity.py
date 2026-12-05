@@ -16,7 +16,7 @@ import statistics
 from datetime import date
 from typing import Any
 
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 
 WINDOW = 60  # 비교 기준이 되는 직전 세션 수
 MIN_HISTORY = 20  # 지표별 표본이 이보다 적으면 그 지표는 판정하지 않는다
@@ -133,17 +133,15 @@ def score(sessions: list[dict], index: int) -> dict | None:
 
     components: dict[str, float] = {}
     changes: dict[str, float] = {}
+    # SPY·Nasdaq 중 상대 강도가 큰 쪽이 주식 지표를 대표한다. 변화 값도 그쪽 것을 쓴다
+    # (둘이 반대로 움직인 날 방향이 뒤바뀌지 않도록, PR #146 리뷰).
     equity = [
-        rel
-        for rel in (
-            _relative(current["spy_change"], [h["spy_change"] for h in history]),
-            _relative(current["nasdaq_change"], [h["nasdaq_change"] for h in history]),
-        )
-        if rel is not None
+        (rel, current[column])
+        for column in ("spy_change", "nasdaq_change")
+        if (rel := _relative(current[column], [h[column] for h in history])) is not None
     ]
     if equity:
-        components["equity"] = max(equity)
-        changes["equity"] = current["spy_change"]
+        components["equity"], changes["equity"] = max(equity, key=lambda pair: pair[0])
 
     for driver, (column, how) in _LEVEL_DRIVERS.items():
         if previous is None:

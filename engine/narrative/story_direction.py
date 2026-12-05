@@ -10,13 +10,12 @@ from __future__ import annotations
 
 import logging
 import os
-from collections.abc import Callable
 
 from engine.analysis import market_intensity
 from engine.analysis.market_intensity import TIER_BATTLE, TIER_OBSERVE, TIER_SKIRMISH
 from engine.narrative import programming
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 
 logger = logging.getLogger(__name__)
 
@@ -33,9 +32,17 @@ DRIVER_VILLAIN = {
     "vol": "CHAR_VILLAIN_004",  # 볼래틸리티 하이드라
     "equity": "CHAR_VILLAIN_005",  # 알고리즘 리퍼
 }
-# SPY 상대 강도 1.0 = balance 20. 기존 결과 구간(30·10·−5·−10·−30)에 그대로 넣는다.
-BALANCE_PER_Z = 20
+# DN2026_0142: 전투 결과는 SPY 상대 강도(spy_z)의 대칭 구간으로 정한다.
+# 기존 battle_calc.resolve_outcome 구간(30·10·−5·−10·−30)은 승리는 +1.5 부터인데 붕괴가 −1.5 부터라
+# 운영 재생에서 전투 22회 중 6회가 붕괴였다. 붕괴는 −3.0 미만의 드문 날에만 둔다.
+VICTORY_AT = 1.5
+TACTICAL_VICTORY_AT = 0.5
+VILLAIN_EDGE_AT = -0.5  # 이 값 이하부터 빌런 일시 우세
+DEFEAT_AT = -1.5  # 이 값 이하부터 패배
+COLLAPSE_BELOW = -3.0  # 이 값 미만만 붕괴
 SKIRMISH_LEAN_AT = 0.5
+# 주도 지표가 히어로에게 불리하게 움직인 방향. 강도는 절댓값이라 유가 급락일도 유가 주도가 된다.
+_ADVERSE_WHEN_UP = frozenset({"vol", "rates", "oil"})
 
 
 def direction_mode(raw: str | None = None) -> str:
@@ -57,14 +64,28 @@ def episode_type_for(kind: str, previous_kind: str | None) -> str:
     return "AFTERMATH" if previous_kind == TIER_BATTLE else "INTEL"
 
 
-def balance_from_spy(spy_z: float | None) -> int | None:
-    return None if spy_z is None else round(spy_z * BALANCE_PER_Z)
+def outcome_from_spy(spy_z: float | None) -> str | None:
+    """SPY 상대 강도 → 전투 결과. 시장이 버텼으면 히어로 쪽, 밀렸으면 빌런 쪽이다."""
+    if spy_z is None:
+        return None
+    if spy_z >= VICTORY_AT:
+        return "HERO_VICTORY"
+    if spy_z >= TACTICAL_VICTORY_AT:
+        return "HERO_TACTICAL_VICTORY"
+    if spy_z > VILLAIN_EDGE_AT:
+        return "DRAW"
+    if spy_z > DEFEAT_AT:
+        return "VILLAIN_TEMP_VICTORY"
+    if spy_z >= COLLAPSE_BELOW:
+        return "HERO_DEFEAT"
+    return "SYSTEM_COLLAPSE"
 
 
-def _default_outcome_resolver(balance: int) -> str:
-    from engine.narrative.battle_calc import resolve_outcome
-
-    return resolve_outcome(balance)
+def driver_adverse(driver: str, change: float | None) -> bool | None:
+    """주도 지표가 불리한 방향으로 움직였는지(금리·유가·변동성 상승, 주식·암호화폐 하락)."""
+    if change is None or change == 0:
+        return None
+    return change > 0 if driver in _ADVERSE_WHEN_UP else change < 0
 
 
 def _skirmish_lean(spy_z: float | None) -> str | None:
@@ -83,7 +104,6 @@ def evaluate(
     mode: str,
     snapshot_date: str | None = None,
     legacy: dict | None = None,
-    outcome_resolver: Callable[[int], str] | None = None,
 ) -> dict:
     """
     최근 스냅샷 행으로 가장 최근 세션의 스토리 방향을 계산한다.
@@ -93,7 +113,6 @@ def evaluate(
         mode: shadow | enforce. 1단계는 어느 쪽이든 기존 결정을 바꾸지 않는다(applied=False).
         snapshot_date: 이번 회차의 스냅샷 날짜. 주면 가장 최근 세션에 포함되는지 대조한다.
         legacy: 기존 방식이 정한 값(비교용으로 함께 저장).
-        outcome_resolver: balance → 결과. 기본은 기존 battle_calc.resolve_outcome.
     """
     record: dict = {
         "version": VERSION,
@@ -121,10 +140,7 @@ def evaluate(
     current = scored[-1]
     slot = programming.program(scored)[-1]
     kind = slot["kind"]
-    balance = balance_from_spy(current["spy_z"])
-    outcome = None
-    if kind == TIER_BATTLE and balance is not None:
-        outcome = (outcome_resolver or _default_outcome_resolver)(balance)
+    outcome = outcome_from_spy(current["spy_z"]) if kind == TIER_BATTLE else None
 
     record.update(
         status="ok",
@@ -143,8 +159,8 @@ def evaluate(
         week_actions=slot["week_actions"],
         episode_type=episode_type_for(kind, slot["previous_kind"]),
         villain_id=None if kind == TIER_OBSERVE else DRIVER_VILLAIN.get(current["driver"]),
+        driver_adverse=driver_adverse(current["driver"], current["changes"].get(current["driver"])),
         spy_z=current["spy_z"],
-        balance=balance if kind == TIER_BATTLE else None,
         outcome=outcome,
         skirmish_lean=_skirmish_lean(current["spy_z"]) if kind == TIER_SKIRMISH else None,
     )

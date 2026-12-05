@@ -24,15 +24,6 @@ from scripts import run_market
 FIXTURE = Path("tests/fixtures/story_direction_snapshots_20261204.csv")
 
 
-def _fallback_outcome(balance: int) -> str:
-    """battle_calc.resolve_outcome 의 fallback 구간(30·10·−5·−10·−30)."""
-    for floor, name in ((30, "HERO_VICTORY"), (10, "HERO_TACTICAL_VICTORY"), (-5, "DRAW"),
-                        (-10, "VILLAIN_TEMP_VICTORY"), (-30, "HERO_DEFEAT")):
-        if balance >= floor:
-            return name
-    return "SYSTEM_COLLAPSE"
-
-
 def _operational_rows() -> list[dict]:
     rows = []
     with FIXTURE.open() as handle:
@@ -99,8 +90,7 @@ def test_later_snapshot_of_same_session_supersedes_earlier_values():
     latest = mi.build_sessions(rows)[-1]
     assert latest["snapshot_dates"] == ["2026-10-17", "2026-10-19"]
     assert latest["spy_change"] == -1.1065
-    record = sd.evaluate(rows, mode="shadow", snapshot_date="2026-10-19",
-                         outcome_resolver=_fallback_outcome)
+    record = sd.evaluate(rows, mode="shadow", snapshot_date="2026-10-19")
     assert record["spy_z"] == pytest.approx(-1.861, abs=0.001)
     assert record["repeat_of_previous_session"] is True
 
@@ -129,8 +119,7 @@ def test_rows_without_spy_change_are_not_sessions_and_input_order_is_irrelevant(
 
 def test_nineteen_sessions_of_history_gives_no_verdict():
     rows = _flat_history(19) + [_row("2026-03-01", 3.0)]
-    record = sd.evaluate(rows, mode="shadow", snapshot_date="2026-03-01",
-                         outcome_resolver=_fallback_outcome)
+    record = sd.evaluate(rows, mode="shadow", snapshot_date="2026-03-01")
     assert record["status"] == "insufficient_history"
     assert record["applied"] is False
     assert "kind" not in record
@@ -138,8 +127,7 @@ def test_nineteen_sessions_of_history_gives_no_verdict():
 
 def test_twenty_sessions_of_history_gives_a_verdict():
     rows = _flat_history(20) + [_row("2026-03-01", 3.0)]
-    record = sd.evaluate(rows, mode="shadow", snapshot_date="2026-03-01",
-                         outcome_resolver=_fallback_outcome)
+    record = sd.evaluate(rows, mode="shadow", snapshot_date="2026-03-01")
     assert record["status"] == "ok"
     assert record["driver"] == "equity"
     assert record["intensity"] == pytest.approx(3.0)
@@ -184,6 +172,18 @@ def test_level_driver_uses_change_against_previous_session():
     assert result["driver"] == "rates"
     assert result["changes"]["rates"] == pytest.approx(5.0)
     assert result["intensity"] == pytest.approx(5.0, rel=0.05)
+
+
+def test_equity_change_comes_from_the_index_that_drove_intensity():
+    """SPY +0.2, Nasdaq −3.0 이면 주식 지표를 움직인 것은 Nasdaq 하락이다(PR #146 리뷰)."""
+    rows = _flat_history(30) + [_row("2026-03-01", 0.2, nasdaq_change=-3.0)]
+    sessions = mi.build_sessions(rows)
+    result = mi.score(sessions, len(sessions) - 1)
+    assert result["driver"] == "equity"
+    assert result["changes"]["equity"] == -3.0
+    record = sd.evaluate(rows, mode="shadow")
+    assert record["driver_adverse"] is True
+    assert record["spy_z"] == pytest.approx(0.2)  # 결과는 여전히 SPY 기준
 
 
 # ── T-04 등급 경계 ────────────────────────────────────────────────────────────
@@ -255,43 +255,55 @@ def test_latest_session_week_close_rule(session, snapshot, expected):
 # ── T-07 결과 환산 ────────────────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize(("spy_z", "balance", "outcome"), [
-    (1.5, 30, "HERO_VICTORY"), (1.49, 30, "HERO_VICTORY"), (1.47, 29, "HERO_TACTICAL_VICTORY"),
-    (0.5, 10, "HERO_TACTICAL_VICTORY"), (0.47, 9, "DRAW"), (-0.25, -5, "DRAW"),
-    (-0.3, -6, "VILLAIN_TEMP_VICTORY"), (-0.5, -10, "VILLAIN_TEMP_VICTORY"),
-    (-0.55, -11, "HERO_DEFEAT"), (-1.5, -30, "HERO_DEFEAT"), (-1.6, -32, "SYSTEM_COLLAPSE"),
+@pytest.mark.parametrize(("spy_z", "outcome"), [
+    (4.32, "HERO_VICTORY"), (1.5, "HERO_VICTORY"), (1.49, "HERO_TACTICAL_VICTORY"),
+    (0.5, "HERO_TACTICAL_VICTORY"), (0.49, "DRAW"), (0.0, "DRAW"), (-0.49, "DRAW"),
+    (-0.5, "VILLAIN_TEMP_VICTORY"), (-1.49, "VILLAIN_TEMP_VICTORY"),
+    (-1.5, "HERO_DEFEAT"), (-2.18, "HERO_DEFEAT"), (-3.0, "HERO_DEFEAT"),
+    (-3.01, "SYSTEM_COLLAPSE"), (-6.8, "SYSTEM_COLLAPSE"), (None, None),
 ])
-def test_spy_strength_maps_onto_existing_outcome_bands(monkeypatch, spy_z, balance, outcome):
+def test_outcome_bands_are_symmetric_and_collapse_is_rare(spy_z, outcome):
+    """DN2026_0142: 승·패 문턱은 ±1.5 로 대칭, 붕괴는 −3.0 미만만."""
+    assert sd.outcome_from_spy(spy_z) == outcome
+
+
+def test_outcome_does_not_depend_on_notion_battle_constants(monkeypatch):
     from engine.common import notion_loader
-    from engine.narrative.battle_calc import resolve_outcome
 
-    def _unavailable():
-        raise RuntimeError("offline")
+    def _must_not_be_called():
+        raise AssertionError("shadow 결과가 Notion 임계값을 읽으면 안 된다")
 
-    monkeypatch.setattr(notion_loader, "load_battle_constants", _unavailable)
-    assert sd.balance_from_spy(spy_z) == balance
-    assert resolve_outcome(balance) == outcome == _fallback_outcome(balance)
+    monkeypatch.setattr(notion_loader, "load_battle_constants", _must_not_be_called)
+    record = sd.evaluate(_flat_history(30) + [_row("2026-03-01", -3.5)], mode="shadow")
+    assert (record["kind"], record["outcome"]) == ("BATTLE", "SYSTEM_COLLAPSE")
+    assert "balance" not in record
 
 
-def test_balance_is_none_when_spy_strength_is_unknown():
-    assert sd.balance_from_spy(None) is None
+@pytest.mark.parametrize(("driver", "change", "expected"), [
+    ("oil", 5.0, True), ("oil", -13.0, False), ("rates", 12.0, True), ("rates", -17.0, False),
+    ("vol", 30.0, True), ("equity", -2.0, True), ("equity", 2.0, False),
+    ("crypto", -12.18, True), ("crypto", 6.0, False), ("oil", None, None), ("oil", 0.0, None),
+])
+def test_driver_direction_is_recorded_separately_from_outcome(driver, change, expected):
+    assert sd.driver_adverse(driver, change) is expected
 
 
 def test_outcome_is_recorded_for_battles_only():
     rows = _flat_history(30) + [_row("2026-03-01", 3.0)]
-    battle = sd.evaluate(rows, mode="shadow", outcome_resolver=_fallback_outcome)
+    battle = sd.evaluate(rows, mode="shadow")
     assert (battle["kind"], battle["episode_type"]) == ("BATTLE", "BATTLE")
     assert battle["outcome"] == "HERO_VICTORY"
     assert battle["villain_id"] == "CHAR_VILLAIN_005"
 
     rows = _flat_history(30) + [_row("2026-03-01", -1.8)]
-    skirmish = sd.evaluate(rows, mode="shadow", outcome_resolver=_fallback_outcome)
+    skirmish = sd.evaluate(rows, mode="shadow")
     assert (skirmish["kind"], skirmish["episode_type"]) == ("SKIRMISH", "TACTICAL")
-    assert skirmish["outcome"] is None and skirmish["balance"] is None
+    assert skirmish["outcome"] is None
+    assert skirmish["driver_adverse"] is True
     assert skirmish["skirmish_lean"] == "villain"
 
     rows = _flat_history(30) + [_row("2026-03-02", 0.2)]
-    quiet = sd.evaluate(rows, mode="shadow", outcome_resolver=_fallback_outcome)
+    quiet = sd.evaluate(rows, mode="shadow")
     assert (quiet["kind"], quiet["episode_type"]) == ("OBSERVE", "INTEL")
     assert quiet["villain_id"] is None and quiet["outcome"] is None
 
@@ -331,8 +343,7 @@ def test_mode_defaults_to_shadow_when_unset(monkeypatch):
 
 @pytest.mark.parametrize("mode", ["shadow", "enforce"])
 def test_stage_one_never_applies(mode):
-    record = sd.evaluate(_operational_rows(), mode=mode, snapshot_date="2026-12-04",
-                         outcome_resolver=_fallback_outcome)
+    record = sd.evaluate(_operational_rows(), mode=mode, snapshot_date="2026-12-04")
     assert record["mode"] == mode
     assert record["applied"] is False
 
@@ -370,13 +381,13 @@ def test_shadow_record_failure_does_not_stop_the_run(monkeypatch):
     record = run_market._story_direction_shadow(_ctx(), log)
     assert record == {"status": "error", "applied": False, "error": "RuntimeError"}
     log.warning.assert_called_once()
+    assert "db down" not in log.warning.call_args.args[1]
 
 
 def test_record_is_json_serialisable():
     import json
 
-    record = sd.evaluate(_operational_rows(), mode="shadow", snapshot_date="2026-12-04",
-                         outcome_resolver=_fallback_outcome)
+    record = sd.evaluate(_operational_rows(), mode="shadow", snapshot_date="2026-12-04")
     assert json.loads(json.dumps(record)) == record
 
 
@@ -410,6 +421,11 @@ def test_operational_replay_matches_design_report():
     window = [(a, b) for a, b in zip(scored, slots) if a["snapshot_dates"][0] >= "2026-10-21"]
     assert Counter(b["kind"] for _, b in window) == {"BATTLE": 9, "SKIRMISH": 10, "OBSERVE": 12}
 
+    battles = [a for a, b in zip(scored, slots) if b["kind"] == "BATTLE"]
+    assert Counter(sd.outcome_from_spy(a["spy_z"]) for a in battles) == {
+        "HERO_TACTICAL_VICTORY": 6, "HERO_VICTORY": 5, "SYSTEM_COLLAPSE": 4, "DRAW": 3,
+        "HERO_DEFEAT": 2, "VILLAIN_TEMP_VICTORY": 2}
+
     weeks: dict = {}
     for session, slot in zip(scored, slots):
         weeks.setdefault(mi.week_key(session), Counter())[slot["kind"]] += 1
@@ -418,8 +434,7 @@ def test_operational_replay_matches_design_report():
 
 
 def test_operational_latest_session_record():
-    record = sd.evaluate(_operational_rows(), mode="shadow", snapshot_date="2026-12-04",
-                         outcome_resolver=_fallback_outcome)
+    record = sd.evaluate(_operational_rows(), mode="shadow", snapshot_date="2026-12-04")
     assert record["status"] == "ok"
     assert record["session_date"] == "2026-12-03"
     assert record["history_sessions"] == 60
@@ -427,13 +442,14 @@ def test_operational_latest_session_record():
     assert record["programming_reason"] == pg.REASON_NO_VILLAIN
     assert record["episode_type"] == "TACTICAL"
     assert record["villain_id"] is None
+    assert record["driver_adverse"] is True  # BTC −12.18%
 
 
 def test_history_window_of_130_rows_gives_same_latest_verdict_as_full_history():
     rows = _operational_rows()
-    full = sd.evaluate(rows, mode="shadow", outcome_resolver=_fallback_outcome)
+    full = sd.evaluate(rows, mode="shadow")
     windowed = sd.evaluate(sorted(rows, key=lambda r: r["snapshot_date"])[-sd.HISTORY_ROWS:],
-                           mode="shadow", outcome_resolver=_fallback_outcome)
+                           mode="shadow")
     for key in ("intensity", "driver", "tier", "kind", "programming_reason", "week_battles",
                 "week_actions", "episode_type", "history_sessions"):
         assert windowed[key] == full[key], key
