@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import sys
 from datetime import date
 from pathlib import Path
 from uuid import uuid4
@@ -12,6 +13,17 @@ from sidestory.market_talk.content import utcnow
 from sidestory.market_talk.diagnostics import failure_report
 from sidestory.market_talk.policy import KST, timestamp
 from sidestory.market_talk.recovery import plan, recovery_enabled, retryable
+
+VERSION = "1.0.1"
+
+
+def scheduled_noop(report, args):
+    """FRIDAY 2026-12-14 (master-approved option 1): a delayed schedule tick that lands
+    outside a recovery day (e.g. KST Saturday) did nothing, so it exits 0.
+    Manual runs and an explicit --slot-date/--revision keep exit 1."""
+    return (os.environ.get("GITHUB_EVENT_NAME") == "schedule" and args.mode == "normal"
+            and not args.slot_date and not args.revision
+            and report.get("status") == "OUTSIDE_RECOVERY_DAY")
 
 
 def execute(client, store, page, *, day, mode, run, automatic, publish_one, verify_one):
@@ -66,6 +78,9 @@ def main(argv=None):
     parser.add_argument("--live", action="store_true")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
+    print(f"[market-talk-executor] v{VERSION} 시작 | mode={args.mode} | "
+          f"run_id={os.environ.get('GITHUB_RUN_ID', 'local')} | "
+          f"sha={os.environ.get('GITHUB_SHA', '')[:7]}", file=sys.stderr)
     report = {"status": "BLOCKED", "blockers": ["WORKER_UNAVAILABLE"]}
     try:
         from sidestory.market_talk.__main__ import (
@@ -134,9 +149,14 @@ def main(argv=None):
             )
     except Exception as exc:
         report = failure_report(exc, "execution")
+    noop = scheduled_noop(report, args)
+    if noop:
+        report["scheduled_noop"] = True
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
     print(json.dumps(report, ensure_ascii=False))
+    if noop:
+        return 0
     return 0 if report["status"] in {
         "PUBLISHED", "WATCH_OK", "ALREADY_PUBLISHED", "WAITING_SLOT",
         "PENDING_RECOVERY", "IN_PROGRESS", "RETRY_WAIT",
