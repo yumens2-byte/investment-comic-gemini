@@ -2,8 +2,10 @@ name: 📊 Run Market
 
 on:
   schedule:
-    # KST 01:30 월/수 = UTC 16:30 일/화/토
-    - cron: '36 16 * * 0-5'
+    # DN2026_0143: 미국 일봉 확정(뉴욕 16:15) 뒤에 실행한다.
+    # UTC 월~금 21:37 = KST 화~토 06:37 = 뉴욕 16:37(겨울)/17:37(서머타임) — 당일 미국 세션 수집.
+    # 예약 실행만 Resume → Publish 를 자동 연결한다(아래 "Chain → Resume" step).
+    - cron: '37 21 * * 1-5'
   workflow_dispatch:
     inputs:
       visual_quality_mode:
@@ -256,6 +258,7 @@ jobs:
               env.write(f"TARGET_DATE={report['episode_date']}\n")
           with open(os.environ["GITHUB_OUTPUT"], "a") as out:
               out.write(f"allowed={str(allowed).lower()}\n")
+              out.write(f"episode_id={report.get('episode_id', '')}\n")
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
               out.write("## Run Market preflight\n")
               out.write(f"Mode: {report['mode']} / status: {report['status']}\n\n")
@@ -361,7 +364,7 @@ jobs:
         if: ${{ steps.preflight.outputs.allowed == 'true' }}
         run: |
           echo "✅ 요청 단계 처리 완료 (실행/생략 여부는 개별 단계 확인)."
-          echo "📝 schedule 실행: resume_episode.yml이 KST 05:00에 자동 실행됩니다."
+          echo "📝 schedule 실행: 유료 단계가 성공하면 Resume → Publish 가 자동 연결됩니다 (DN2026_0143)."
           echo "🔰 SCENARIO_V2_ENABLED=${{ env.SCENARIO_V2_ENABLED }}"
 
       - name: Upload Episode Artifact
@@ -371,6 +374,22 @@ jobs:
           name: episode-${{ github.run_id }}
           path: output/episodes/
           retention-days: 14
+
+      # DN2026_0143: 예약 실행 체인. 시각(cron)이 아니라 episode_id 로 다음 단계를 지정한다.
+      # workflow_dispatch 는 GITHUB_TOKEN 으로도 새 실행을 만들며 workflow_run 단계 제한(3단계)에 걸리지 않아
+      # Watchdog 감시가 유지된다. 수동 실행(workflow_dispatch)은 연결하지 않는다.
+      - name: Chain → Resume (schedule only)
+        if: ${{ success() && github.event_name == 'schedule' && env.DRY_RUN == 'false' && steps.preflight.outputs.allowed == 'true' && steps.major_gate.outputs.should_run_expensive == 'true' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CHAIN_EPISODE_ID: ${{ steps.preflight.outputs.episode_id }}
+        run: |
+          if ! [[ "$CHAIN_EPISODE_ID" =~ ^ICG-[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{3}$ ]]; then
+            echo "::error::체인 대상 episode_id 형식 오류: '${CHAIN_EPISODE_ID}'"
+            exit 1
+          fi
+          gh workflow run resume_episode.yml --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f episode_id="$CHAIN_EPISODE_ID" -f trigger=chain -f expected_artifact_run_id="$GITHUB_RUN_ID"
+          echo "🔗 Resume 호출: episode_id=${CHAIN_EPISODE_ID} source_run=${GITHUB_RUN_ID}" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Upload Market Inspection
         uses: actions/upload-artifact@v4

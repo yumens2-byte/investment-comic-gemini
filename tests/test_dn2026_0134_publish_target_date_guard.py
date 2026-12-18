@@ -192,12 +192,13 @@ def test_inspect_publish_without_target_raises(db):
 
 # T-11
 def test_workflow_passes_schedule_flag_without_inline_inputs():
+    # DN2026_0143: 예약 실행 규칙은 trigger=chain 이 이어받는다 (cron 제거).
     workflow = yaml.safe_load(Path(".github/workflows/publish_sns.yml").read_text())
     pre = workflow["jobs"]["pre-check"]
     step = next(s for s in pre["steps"] if s.get("id") == "resolve")
-    assert step["env"]["EVENT_NAME"] == "${{ github.event_name }}"
+    assert step["env"]["TRIGGER"] == "${{ inputs.trigger }}"
     assert step["env"]["INPUT_EPISODE_ID"] == "${{ inputs.episode_id }}"
-    assert "--scheduled" in step["run"] and '"$EVENT_NAME" = "schedule"' in step["run"]
+    assert "--scheduled" in step["run"] and '"$TRIGGER" = "chain"' in step["run"]
     assert "${{" not in step["run"]
     assert workflow["jobs"]["publish"]["if"] == (
         "needs.pre-check.outputs.episode_id != '' && needs.pre-check.outputs.execution_mode != ''")

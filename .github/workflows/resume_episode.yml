@@ -1,9 +1,7 @@
 name: 🔄 Resume Episode
 
+# DN2026_0143: 예약(cron) 실행 제거. 예약 회차는 Run Market 이 성공 후 trigger=chain 으로 호출한다.
 on:
-  schedule:
-    # KST 05:00 월/수 = UTC 20:00 일/화/토
-    - cron: '6 20 * * 0-5'
   workflow_dispatch:
     inputs:
       episode_id:
@@ -23,10 +21,20 @@ on:
         description: '승인·선택된 품질 버전으로 명시적 조립 (일반 실행은 공란)'
         required: false
         default: ''
+      trigger:
+        description: 'manual=수동 실행 / chain=Run Market 예약 체인 전용 (수동 사용 금지)'
+        type: choice
+        options: [manual, chain]
+        required: false
+        default: manual
+      expected_artifact_run_id:
+        description: 'chain 전용: 호출한 Run Market run ID (수동 실행은 공란)'
+        required: false
+        default: ''
 
 permissions:
   contents: read
-  actions: read
+  actions: write   # DN2026_0143: 체인 성공 시 publish_sns.yml 호출
 
 jobs:
   resume:
@@ -85,14 +93,22 @@ jobs:
           REQUEST_FORCE: ${{ inputs.force }}
           REQUEST_NARRATIVE_ONLY: ${{ inputs.allow_narrative_only }}
           REQUEST_QUALITY_VERSION: ${{ inputs.quality_selection_version }}
-          EVENT_NAME: ${{ github.event_name }}
+          TRIGGER: ${{ inputs.trigger }}
+          EXPECTED_ARTIFACT_RUN_ID: ${{ inputs.expected_artifact_run_id }}
         run: |
+          echo "[resume_episode] trigger=${TRIGGER:-manual}"
+          if [[ "$TRIGGER" == "chain" ]]; then
+            if [[ -z "$EPISODE_ID" ]] || ! [[ "$EXPECTED_ARTIFACT_RUN_ID" =~ ^[0-9]+$ ]]; then
+              echo "::error::chain 실행은 episode_id 와 expected_artifact_run_id 가 모두 필요합니다"
+              exit 1
+            fi
+          fi
           args=(--prepare-only)
           if [[ -n "$REQUEST_QUALITY_VERSION" ]]; then args+=(--quality-selection-version "$REQUEST_QUALITY_VERSION"); fi
           if [[ -n "$EPISODE_ID" ]]; then args+=(--episode "$EPISODE_ID"); fi
           if [[ "$REQUEST_FORCE" == "true" ]]; then args+=(--force); fi
           if [[ "$REQUEST_NARRATIVE_ONLY" == "true" ]]; then args+=(--allow-narrative-only); fi
-          if [[ "$EVENT_NAME" == "schedule" ]]; then args+=(--scheduled); fi
+          if [[ "$TRIGGER" == "chain" ]]; then args+=(--scheduled --expected-artifact-run-id "$EXPECTED_ARTIFACT_RUN_ID"); fi
           python -m scripts.run_resume "${args[@]}"
 
       - name: Download Episode Artifact (from Run Market)
@@ -134,6 +150,20 @@ jobs:
           name: slides-${{ inputs.episode_id || 'latest' }}
           path: output/episodes/
           retention-days: 14
+
+      # DN2026_0143: 체인 실행이 조립까지 성공한 경우에만 Publish 를 같은 episode_id 로 호출한다.
+      - name: Chain → Publish (chain only)
+        if: ${{ success() && inputs.trigger == 'chain' && steps.fetch_run_id.outputs.ready == 'true' && env.DRY_RUN != 'true' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CHAIN_EPISODE_ID: ${{ steps.fetch_run_id.outputs.episode_id }}
+        run: |
+          if ! [[ "$CHAIN_EPISODE_ID" =~ ^ICG-[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{3}$ ]]; then
+            echo "::error::체인 대상 episode_id 형식 오류: '${CHAIN_EPISODE_ID}'"
+            exit 1
+          fi
+          gh workflow run publish_sns.yml --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" -f episode_id="$CHAIN_EPISODE_ID" -f trigger=chain -f channels=all -f dry_run=auto
+          echo "🔗 Publish 호출: episode_id=${CHAIN_EPISODE_ID} slides_run=${GITHUB_RUN_ID}" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Notify Content QC Warnings
         if: ${{ always() && steps.fetch_run_id.outputs.ready == 'true' && env.DRY_RUN != 'true' }}

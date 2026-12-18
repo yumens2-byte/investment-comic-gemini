@@ -19,6 +19,9 @@ import sys
 from datetime import date
 from pathlib import Path
 
+# DN2026_0143: 예약 체인(Run Market → Resume → Publish) 원본 run 대조 추가.
+VERSION = "1.1.0"
+
 
 def _ensure_repo_root_on_path() -> None:
     """Allow this script to import project packages when run as a file."""
@@ -97,8 +100,13 @@ def _latest_episode_id(
 
 
 def prepare_resume_target(episode_id=None, *, force=False, allow_narrative_only=False,
-                          scheduled=False, quality_selection_version=None) -> dict:
-    """Resolve once for both artifact download and assembly; never hide DB failures."""
+                          scheduled=False, quality_selection_version=None,
+                          expected_artifact_run_id=None) -> dict:
+    """Resolve once for both artifact download and assembly; never hide DB failures.
+
+    DN2026_0143: expected_artifact_run_id 가 주어지면(예약 체인) DB 의 artifact_run_id 가
+    호출한 Run Market run 과 정확히 같아야 한다. 다르면 다른 실행의 산출물이므로 중단한다.
+    """
     from engine.common.supabase_client import icg_table
 
     episode_id = (episode_id or "").strip()
@@ -139,6 +147,9 @@ def prepare_resume_target(episode_id=None, *, force=False, allow_narrative_only=
     artifact = str(artifact)
     if not artifact.isascii() or not artifact.isdigit() or int(artifact) <= 0:
         raise RuntimeError("Invalid Resume source artifact run ID")
+    expected = str(expected_artifact_run_id or "").strip()
+    if expected and expected != artifact:
+        raise RuntimeError("Resume source artifact run ID does not match the chained Run Market run")
     return {"status": "ready", "ready": True, "episode_id": episode_id,
             "run_id": artifact}
 
@@ -248,12 +259,16 @@ def main() -> None:
     )
     parser.add_argument("--quality-selection-version", type=int)
     parser.add_argument("--quality-artifact-root", type=Path)
+    parser.add_argument("--expected-artifact-run-id", default="",
+                        help="예약 체인: 호출한 Run Market run ID 와 DB artifact_run_id 대조")
     args = parser.parse_args()
+    print(f"[run_resume] v{VERSION} 시작", file=sys.stderr)
 
     if args.prepare_only:
         emit_resume_target(prepare_resume_target(
             args.episode, force=args.force, allow_narrative_only=args.allow_narrative_only,
-            scheduled=args.scheduled, quality_selection_version=args.quality_selection_version))
+            scheduled=args.scheduled, quality_selection_version=args.quality_selection_version,
+            expected_artifact_run_id=args.expected_artifact_run_id))
         return
 
     # 빈 문자열("") 입력 시 None으로 처리 (yml에서 미입력 시 "" 전달되는 경우)
