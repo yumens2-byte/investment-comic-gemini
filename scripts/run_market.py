@@ -41,6 +41,9 @@ import sys
 from datetime import date
 from pathlib import Path
 
+# DN2026_0144: 세션 반복 판정 기준을 직전 발행 회차로 변경.
+VERSION = "1.30.0"
+
 
 def _ensure_repo_root_on_path() -> None:
     """Allow this script to import project packages when run as a file."""
@@ -482,21 +485,47 @@ def _story_direction_shadow(ctx: dict, logger_inst) -> dict:
 
 
 def _previous_market_session(episode_date: str, logger_inst) -> str | None:
-    """직전 스냅샷의 기준 세션 (DN2026_0138). 조회 실패는 판정 불가(None)로 두고 진행한다."""
+    """직전 **발행** 회차의 기준 세션 (DN2026_0138, DN2026_0144).
+
+    DN2026_0144: 비교 대상을 "직전 스냅샷"에서 "episode_date 이전 마지막 published 회차의
+    스냅샷"으로 바꾼다. 발행되지 않은 회차(discarded·assembled 잔류)가 같은 세션을 먼저 썼다는
+    이유로 다음 회차의 유료 단계가 생략되지 않게 한다 (2026-12-16 사례).
+    발행 회차가 없거나 조회에 실패하면 판정 불가(None)로 두고 진행한다.
+    """
     try:
         from engine.common.supabase_client import icg_table
         from engine.data import market_session
 
+        published = (
+            icg_table("episode_assets")
+            .select("episode_date")
+            .eq("status", "published")
+            .lt("episode_date", episode_date)
+            .order("episode_date", desc=True)
+            .limit(1)
+            .execute()
+        ).data
+        if not (isinstance(published, list) and published and isinstance(published[0], dict)):
+            logger_inst.info("STEP_2", "[MarketSession] 직전 발행 회차 없음 — 반복 판정 생략")
+            return None
+        published_date = str(published[0].get("episode_date") or "")
         rows = (
             icg_table("daily_snapshots")
             .select("snapshot_date,data_quality")
-            .lt("snapshot_date", episode_date)
-            .order("snapshot_date", desc=True)
+            .eq("snapshot_date", published_date)
             .limit(1)
             .execute()
         ).data
         if isinstance(rows, list) and rows and isinstance(rows[0], dict):
-            return market_session.previous_session_from_quality(rows[0].get("data_quality"))
+            session = market_session.previous_session_from_quality(rows[0].get("data_quality"))
+            logger_inst.info(
+                "STEP_2",
+                f"[MarketSession] 직전 발행 회차={published_date} 기준 세션={session}",
+            )
+            return session
+        logger_inst.warning(
+            "STEP_2", f"[MarketSession] 직전 발행 회차 {published_date} 스냅샷 없음 — 반복 판정 생략",
+        )
     except Exception as exc:
         logger_inst.warning(
             "STEP_2", f"[MarketSession] 직전 세션 조회 실패 — 반복 판정 생략: {type(exc).__name__}",
@@ -2142,6 +2171,7 @@ def main() -> None:
     parser.add_argument("--preflight-only", action="store_true", help="운영 실행 전 상태 점검")
     parser.add_argument("--report", type=Path, default=Path("output/run-market-preflight.json"))
     args = parser.parse_args()
+    print(f"[run_market] v{VERSION} 시작 | stage={args.stage}", file=sys.stderr)
     dry_value = os.environ.get("DRY_RUN", "false").strip().lower()
     if dry_value not in {"true", "false"}:
         parser.error("DRY_RUN must be true or false")

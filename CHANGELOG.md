@@ -1,5 +1,19 @@
 # 변경 이력
 
+## 2026-12-19 — 예약 체인·cron 이동 (DN2026_0143) · 세션 반복 판정 기준 변경 (DN2026_0144)
+
+배경: 2026-12-15~12-18 정상 예약 발행 0건. cron 실행 지연(+4h~+20h)으로 Publish 가 KST 자정을 넘겨 당일 회차 규칙에 걸림(12-15 회차 누락), cron 16:36Z 가 미국 정규장 진행 중이라 지연·수동 실행과 세션이 엇갈려 같은 세션 반복으로 생략(12-18).
+
+- `run_market.yml`: cron `36 16 * * 0-5` → `37 21 * * 1-5`(KST 화~토 06:37, 뉴욕 일봉 확정 뒤). preflight 가 `episode_id` 출력. 예약·live·유료 단계 실행 성공 시 `Chain → Resume` step 이 `resume_episode.yml` 을 `trigger=chain`·`episode_id`·`expected_artifact_run_id` 로 호출
+- `resume_episode.yml`: cron 제거. 입력 `trigger`(manual/chain)·`expected_artifact_run_id` 추가. chain 은 idle 규칙(`--scheduled`)과 원본 run 대조 적용, 조립 성공 시 `publish_sns.yml` 을 같은 `episode_id`·`trigger=chain`·`channels=all` 로 호출. permissions `actions: write`
+- `publish_sns.yml`: cron 제거. 입력 `trigger` 추가. 발행 코드 가드·channels=all 강제는 `trigger=chain`, confirm=YES 는 `trigger=manual` 이 받음. chain 은 episode_id 필수(날짜 자동 선택 없음)
+- `run_resume` v1.1.0: `--expected-artifact-run-id` — DB `artifact_run_id` 가 호출한 Run Market run 과 다르면 중단
+- `run_market` v1.30.0: `_previous_market_session` 이 직전 스냅샷 대신 episode_date 이전 마지막 `published` 회차의 스냅샷 세션을 반환(DN2026_0144)
+- 운영 DB: `ICG-2026-12-15-001` `assembled` → `discarded`(마스터 결정, 코드 변경 아님)
+- 수동 실행 경로는 기존과 동일(수동 Run Market 은 체인 호출 없음, 수동 Publish 는 confirm=YES)
+- 발행 경로 파일(`engine/publish/`·`run_publish.py`·`publish_preflight.py`·발행 SQL) 변경 없음 → 발행 코드 가드 수동 해제 불필요
+- 테스트: ruff 0건, pytest 2153 passed × 2 (기준 2132, 신규 21건, `test_dn2026_0134` 1건 trigger 계약으로 갱신), actionlint 0건
+
 ## 2026-12-05 — 스토리 방향 shadow: 전투 결과 구간 대칭화 (DN2026_0142)
 
 - `story_direction` v1.1.0: 전투 결과를 SPY 상대 강도의 대칭 구간으로 판정(±1.5 승·패, ±0.5 전술 승리·빌런 일시 우세, 붕괴는 −3.0 미만만). Notion 전투 상수를 읽지 않음
