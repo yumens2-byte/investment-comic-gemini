@@ -1,0 +1,93 @@
+# =============================================================================
+# Daily Publish Check (당일 미발행 점검)  VERSION 1.0.0 — ICG 잔여 과제 E
+#
+# 목적: Watchdog 은 "실행된 run 의 실패"만 알린다. 예약(cron) 지연·미발화, 실행 성공 후
+#       회차 생략처럼 "당일 발행이 없는" 상황을 KST 당일 기준으로 점검해 내부 채널에 알린다.
+# 조회 전용: DB 쓰기·재실행·발행 호출 없음.
+#
+# cron ↔ 점검 시각 매핑 (cron 수정 시 이 주석과 scripts/check_daily_publish.py 동기화 필수):
+#   '30 1 * * 2-6'  = KST 화~토 10:30 → slot=first  (not_fired 만 알림)
+#   '30 4 * * 2-6'  = KST 화~토 13:30 → slot=mid    (not_fired·stalled·skipped·unknown 알림)
+#   '30 9 * * 2-6'  = KST 화~토 18:30 → slot=final  (미발행이면 사유 무관 알림)
+# 한계: 점검기 자신도 cron 이라 지연·미발화될 수 있다 → 하루 3회로 완화.
+# =============================================================================
+name: "🔎 Daily Publish Check"
+
+"on":
+  schedule:
+    - cron: '30 1 * * 2-6'
+    - cron: '30 4 * * 2-6'
+    - cron: '30 9 * * 2-6'
+  workflow_dispatch:
+    inputs:
+      date:
+        description: '점검할 KST 날짜 YYYY-MM-DD (비우면 오늘)'
+        required: false
+        default: ''
+      notify:
+        description: '알림 대상이면 Telegram 발송 (false=판정만)'
+        type: choice
+        options: ['false', 'true']
+        default: 'false'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: daily-publish-check
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PYTHONPATH: .
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
+      GITHUB_TOKEN: ${{ github.token }}
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      # Watchdog 과 같은 내부 채널 (notify_watchdog.yml 의 CHAT_ID 와 동일 Secret)
+      TELEGRAM_INTERNAL_CHAT_ID: ${{ secrets.TELEGRAM_PAID_CHANNEL_ID }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Check today's publication
+        env:
+          SCHEDULE: ${{ github.event.schedule }}
+          INPUT_DATE: ${{ inputs.date }}
+          INPUT_NOTIFY: ${{ inputs.notify }}
+        run: |
+          case "$SCHEDULE" in
+            '30 1 * * 2-6') SLOT=first ;;
+            '30 4 * * 2-6') SLOT=mid ;;
+            '30 9 * * 2-6') SLOT=final ;;
+            '') SLOT=manual ;;
+            *) echo "::error::알 수 없는 schedule: '$SCHEDULE'"; exit 1 ;;
+          esac
+          extra=()
+          if [[ -n "$INPUT_DATE" ]]; then
+            if ! [[ "$INPUT_DATE" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; then
+              echo "::error::date 형식 오류: '$INPUT_DATE'"; exit 1
+            fi
+            extra+=(--date "$INPUT_DATE")
+          fi
+          if [[ "$SLOT" != "manual" || "$INPUT_NOTIFY" == "true" ]]; then extra+=(--notify); fi
+          # 옵션은 명령과 같은 줄에 둔다 (tests/test_deployment_cli_contract.py 가 CLI 와 대조).
+          python -m scripts.check_daily_publish --slot "$SLOT" --report output/daily-publish-check.json "${extra[@]}"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: daily-publish-check-${{ github.run_id }}-${{ github.run_attempt }}
+          path: output/daily-publish-check.json
+          if-no-files-found: warn

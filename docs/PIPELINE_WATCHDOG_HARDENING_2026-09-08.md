@@ -46,3 +46,12 @@ run 성공을 모두 확인해야 운영 검증이 완료된다.
 전혀 생성되지 않은 경우에는 `workflow_run` 이벤트도 없으므로 탐지할 수 없다. 이 문제는
 GitHub Actions 밖의 주기적 synthetic monitor 또는 마지막 성공 시각을 조회하는 별도
 heartbeat 감시로 다뤄야 한다.
+
+## 2026-12-22 보강 — 당일 미발행 점검 (잔여 과제 E)
+
+- `workflow_run` 은 실행된 run 에만 반응하므로 예약 미발화·지연, 실행 성공 후 회차 생략은 감지하지 못한다
+  (실측: 12-19 Run Market 예약 +3시간 16분, 12-14·12-16·12-17 `same_session_as_previous` 생략).
+- 이를 `🔎 Daily Publish Check`(`daily_publish_check.yml`)가 KST 화~토 10:30·13:30·18:30 에 조회 전용으로 점검한다.
+  설계: [DAILY_PUBLISH_CHECK_2026-12-22.md](DAILY_PUBLISH_CHECK_2026-12-22.md)
+- Watchdog 감시 목록에 `🔎 Daily Publish Check` 를 추가해 점검기 자체의 실패도 알린다.
+- 2026-12-19 부터 Resume·Publish 는 체인(`workflow_dispatch`)으로 실행되며, `workflow_run` 은 이벤트 종류와 무관하게 감시한다.

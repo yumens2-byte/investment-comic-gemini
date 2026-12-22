@@ -1,5 +1,15 @@
 # 변경 이력
 
+## 2026-12-22 — 당일 미발행 점검 (ICG 잔여 과제 E)
+
+배경: Watchdog 은 실행된 run 의 실패만 알린다. 12-19 예약 +3시간 16분 지연, 12-22 예약 미발화, 12-14·12-16·12-17 같은 세션 생략은 알림이 없었다.
+
+- 신규 `daily_publish_check.yml` (🔎 Daily Publish Check): KST 화~토 10:30·13:30·18:30, 조회 전용, 내부 채널 알림
+- 신규 `scripts/check_daily_publish.py` v1.0.0: 미발행 사유 7개 코드 판정(`classify`), 점검 시각별 알림(`should_alert`)
+- `notify_watchdog.yml` v1.2.0: 감시 목록에 `🔎 Daily Publish Check` 추가, 한계 주석 갱신
+- 문서: README 예약 시간표를 DN2026_0143 기준으로 갱신(Run Market `37 21 * * 1-5`, Resume·Publish 체인), 발행 날짜 가드·세션 가드·Watchdog 문서에 변경 주석, 신규 [docs/DAILY_PUBLISH_CHECK_2026-12-22.md](docs/DAILY_PUBLISH_CHECK_2026-12-22.md)
+- 발행 경로 파일 변경 없음 → 발행 코드 가드 수동 해제 불필요. 자동 재실행 없음
+
 ## 2026-12-19 — 예약 체인·cron 이동 (DN2026_0143) · 세션 반복 판정 기준 변경 (DN2026_0144)
 
 배경: 2026-12-15~12-18 정상 예약 발행 0건. cron 실행 지연(+4h~+20h)으로 Publish 가 KST 자정을 넘겨 당일 회차 규칙에 걸림(12-15 회차 누락), cron 16:36Z 가 미국 정규장 진행 중이라 지연·수동 실행과 세션이 엇갈려 같은 세션 반복으로 생략(12-18).

@@ -1,5 +1,5 @@
 # =============================================================================
-# Pipeline Watchdog (TG Internal 알림)  VERSION 1.1.0
+# Pipeline Watchdog (TG Internal 알림)  VERSION 1.2.0
 # 레포: yumens2-byte/investment-comic-gemini
 # 배치 경로: .github/workflows/notify_watchdog.yml
 #
@@ -15,6 +15,8 @@
 #       이벤트가 가리키는 ref를 checkout하거나 실행하지 않는다.
 # 한계: cron 자체가 발화하지 않은 경우(GitHub schedule drop)는 감지 불가.
 #       workflow_run 은 "실행된 run"에만 반응한다.
+#       → 당일 미발행(예약 미발화·생략)은 daily_publish_check.yml 이 점검한다(잔여 과제 E).
+#       Resume·Publish 는 체인(workflow_dispatch)으로 실행돼도 workflow_run 으로 감시된다.
 # =============================================================================
 name: "🐕‍🦺 Watchdog"
 
@@ -27,6 +29,7 @@ name: "🐕‍🦺 Watchdog"
       # workflow_run 필터는 표시 이름을 공백/이모지까지 정확히 비교한다.
       - "🚀  Publish Shorts (ICG Video Track)"
       - "🔄  Weekly Digest Shorts (ICG Video Track)"
+      - "🔎 Daily Publish Check"
     types:
       - completed
   # 운영 Secret/채널을 실제 장애 없이 검증하기 위한 수동 smoke test.

@@ -51,7 +51,7 @@ Variable `MARKET_SESSION_GUARD_MODE`로 정한다. `run_market.yml`은
 | `in_progress_bar_dropped` | 진행 중 봉이 있었는지 |
 | `equity_session_match` | 완료 세션 기준으로 SPY·Nasdaq이 일치하는지 |
 | `effective_session_date` | 이 스냅샷의 값이 실제로 속한 세션 |
-| `previous_session_date` | 직전 스냅샷의 세션 |
+| `previous_session_date` | episode_date 이전 마지막 `published` 회차의 스냅샷 세션 (2026-12-19 DN2026_0144 변경, 이전: 직전 스냅샷의 세션) |
 | `repeat_of_previous` | 직전 회차와 같은 세션인지 |
 | `would_block`, `would_skip` | enforce였다면 중단·생략됐을지 (shadow 관찰용) |
 
