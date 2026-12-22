@@ -10,6 +10,7 @@ MONITORED_FILES = (
     "resume_episode.yml",
     "publish_shorts.yml",
     "run_weekly_shorts.yml",
+    "daily_publish_check.yml",
 )
 
 

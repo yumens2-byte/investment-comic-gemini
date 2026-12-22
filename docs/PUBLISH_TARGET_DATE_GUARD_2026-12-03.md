@@ -10,6 +10,11 @@
 
 ## 2. 규칙
 
+> **2026-12-19 변경 (DN2026_0143)**: Publish SNS 예약(cron)은 제거되었다. 예약 회차는 Resume 가
+> `trigger=chain` 과 `episode_id` 를 넘겨 호출하며, chain 은 `episode_id` 가 없으면 실패한다
+> (날짜 자동 선택 없음). 아래 표의 "예약 실행" 열은 chain 이 `--scheduled` 로 호출될 때의
+> 판정 규칙으로 남아 있고, "예약 시각(UTC 21:06)" 설명은 변경 전 기록이다.
+
 자동 선택은 **KST 당일 회차만** 대상으로 한다. 선택 로직은
 `scripts/resolve_episode.select_today_target` 한 곳이며 `run_publish`·`publish_preflight`는 위임만 한다.
 
