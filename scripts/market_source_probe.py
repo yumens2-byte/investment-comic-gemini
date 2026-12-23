@@ -52,6 +52,32 @@ def collect_snapshot(now):
     )
 
 
+def _alternatives(ticker, session):
+    """세션 종가 대체 후보 비교: 1일 조회 메타의 전일 종가, 분봉의 그 세션 마지막 값."""
+    import yfinance as yf
+
+    found = {}
+    try:
+        client = yf.Ticker(ticker)
+        client.history(period="1d", interval="1d")
+        meta = client.history_metadata or {}
+        found["day_meta"] = {key: str(meta.get(key)) for key in
+                             ("previousClose", "chartPreviousClose", "regularMarketPrice",
+                              "regularMarketTime")}
+    except Exception as exc:
+        found["day_meta"] = type(exc).__name__
+    for interval in ("1m", "5m", "60m"):
+        try:
+            bars = yf.Ticker(ticker).history(period="5d", interval=interval, prepost=False)
+            bars.index = bars.index.tz_convert("America/New_York")
+            day = bars[[stamp.date() == session for stamp in bars.index]]["Close"].dropna()
+            found[interval] = [[stamp.strftime("%H:%M"), round(float(value), 4)]
+                               for stamp, value in day.tail(4).items()]
+        except Exception as exc:
+            found[interval] = type(exc).__name__
+    return found
+
+
 def session_evidence(now):
     """DN2026_0146: 최신 봉 누락과 정규장 가격 보정 가능 여부를 공급사 응답 그대로 기록한다."""
     expected = market_session.expected_session(now)
@@ -72,6 +98,7 @@ def session_evidence(now):
         row["regular_price"] = quote.get("price")
         row["regular_time"] = stamp.isoformat() if stamp else None
         row["quote_usable"] = market_fetcher._session_close_from_quote(ticker, expected) is not None
+        row["alternatives"] = _alternatives(ticker, expected)
         evidence["tickers"][ticker] = row
     sources = {}
     values = market_fetcher.fetch_all(source_status=sources, completed_only=True, now=now)
