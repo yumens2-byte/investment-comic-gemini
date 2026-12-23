@@ -33,6 +33,7 @@ jobs:
       - name: Fetch actual provider observations
         env:
           FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
+          FMP_API_KEY: ${{ secrets.FMP_API_KEY }}
         run: python -m scripts.market_source_probe
       - name: Validate collected JSON in isolated reviewed Side contract
         working-directory: market-talk-contract
