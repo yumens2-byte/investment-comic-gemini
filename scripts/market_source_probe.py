@@ -58,6 +58,34 @@ def collect_snapshot(now):
     )
 
 
+def _secondary_raw():
+    """공급사가 다른 후보의 최신 관측일과 값 (DN2026_0147 실측)."""
+    import csv
+    import os
+
+    import requests
+    from fredapi import Fred
+
+    raw = {}
+    fred = Fred(api_key=os.environ.get("FRED_API_KEY", ""))
+    for series in ("NASDAQCOM", "SP500", "VIXCLS"):
+        try:
+            tail = fred.get_series(series).dropna().tail(3)
+            raw[series] = {"rows": [[d.date().isoformat(), float(v)] for d, v in tail.items()],
+                           "last_updated": str(fred.get_series_info(series)["last_updated"])}
+        except Exception as exc:
+            raw[series] = type(exc).__name__
+    try:
+        reply = requests.get("https://cdn.cboe.com/api/global/us_indices/daily_prices/VIX_History.csv",
+                             timeout=20)
+        rows = list(csv.DictReader(reply.text.splitlines()))
+        raw["cboe"] = {"status": reply.status_code, "rows": [dict(row) for row in rows[-3:]],
+                       "last_modified": reply.headers.get("Last-Modified")}
+    except Exception as exc:
+        raw["cboe"] = type(exc).__name__
+    return raw
+
+
 def session_evidence(now):
     """DN2026_0146: 최신 봉 누락과 정규장 가격 보정 가능 여부를 공급사 응답 그대로 기록한다."""
     expected = market_session.expected_session(now)
@@ -86,6 +114,7 @@ def session_evidence(now):
         except Exception as exc:
             row["previous_close"] = {"error": type(exc).__name__}
         evidence["tickers"][ticker] = row
+    evidence["secondary_raw"] = _secondary_raw()
     sources = {}
     values = market_fetcher.fetch_all(source_status=sources, completed_only=True, now=now)
     vix_sources = {}
