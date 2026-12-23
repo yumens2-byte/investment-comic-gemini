@@ -12,7 +12,13 @@ from importlib.metadata import version
 from math import isfinite
 from pathlib import Path
 
-from engine.data import feargreed_fetcher, fred_fetcher, market_fetcher, market_session
+from engine.data import (
+    feargreed_fetcher,
+    fred_fetcher,
+    market_fetcher,
+    market_session,
+    yfinance_client,
+)
 from engine.data.critical_fallback_resolver import resolve_critical_fallbacks
 
 KST = timezone(timedelta(hours=9))
@@ -72,6 +78,13 @@ def session_evidence(now):
         row["regular_price"] = quote.get("price")
         row["regular_time"] = stamp.isoformat() if stamp else None
         row["quote_usable"] = market_fetcher._session_close_from_quote(ticker, expected) is not None
+        try:
+            before = yfinance_client.previous_close_quote(
+                ticker, market_session.previous_trading_day(expected))
+            row["previous_close"] = {"price": before["price"], "intraday_close": before["intraday_close"],
+                                     "time": before["time"].isoformat() if before["time"] else None}
+        except Exception as exc:
+            row["previous_close"] = {"error": type(exc).__name__}
         evidence["tickers"][ticker] = row
     sources = {}
     values = market_fetcher.fetch_all(source_status=sources, completed_only=True, now=now)
