@@ -30,7 +30,7 @@ from engine.common.retry import api_retry
 from engine.data import market_session, yfinance_client
 from engine.data.source_provenance import provenance
 
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +45,8 @@ _VIX_TICKER = "^VIX"
 _VIX_EXTRA_SESSION = timedelta(minutes=14)
 # DN2026_0146: 전일 종가와 그 세션 마지막 5분봉의 허용 차이(실측 0.06%). 넘으면 다른 세션 값으로 본다.
 _PREVIOUS_CLOSE_TOLERANCE = 0.01
+# 등락률의 분모로 쓰는 지수는 더 엄격하게 본다(실측 SPY 0.003%, Nasdaq 0.015%).
+_EQUITY_PREVIOUS_CLOSE_TOLERANCE = 0.001
 _SESSION_REFETCH_ATTEMPTS = 2
 _SESSION_REFETCH_WAIT_SEC = 20.0
 
@@ -110,7 +112,7 @@ def _session_close_from_quote(ticker: str, session: date) -> float | None:
 
 
 def _session_close_from_previous(ticker: str, session: date) -> float | None:
-    """DN2026_0146 (VIX 전용): 다음 세션 거래가 시작된 뒤 전일 종가로 그 세션 종가를 얻는다.
+    """DN2026_0146: 다음 세션 가격이 나온 뒤 전일 종가로 그 세션 종가를 얻는다.
 
     가격 시각이 바로 다음 거래일이어야 하고, 그 세션 마지막 5분봉과 차이가 허용 범위 안이어야 한다.
     """
@@ -127,7 +129,9 @@ def _session_close_from_previous(ticker: str, session: date) -> float | None:
     if (not market_session.is_trading_day(quoted_on)
             or market_session.previous_trading_day(quoted_on) != session):
         return None
-    if abs(price - intraday) / intraday > _PREVIOUS_CLOSE_TOLERANCE:
+    tolerance = (_PREVIOUS_CLOSE_TOLERANCE if ticker == _VIX_TICKER
+                 else _EQUITY_PREVIOUS_CLOSE_TOLERANCE)
+    if abs(price - intraday) / intraday > tolerance:
         logger.warning("[MarketSession] %s 전일 종가가 세션 %s 5분봉과 맞지 않아 쓰지 않음", ticker, session)
         return None
     return float(price)
@@ -150,6 +154,29 @@ def _fill_blank_session(closes: pd.Series, ticker: str, session: date) -> tuple[
     logger.info("[MarketSession] %s 세션 %s 일봉 종가 없음 → %s 로 보정", ticker, session, source)
     filled = pd.Series([*closes.tolist(), price], index=pd.DatetimeIndex([*closes.index, stamp]))
     return filled, source
+
+
+def _fill_missing_previous(closes: pd.Series, ticker: str, session: date) -> tuple[pd.Series, str | None]:
+    """최신 세션은 있는데 바로 앞 거래일 봉이 빠진 경우 그 종가를 채운다 (DN2026_0146, enforce 전용).
+
+    Yahoo 는 빈 봉을 다음 날에도 채우지 않을 수 있다(2026-12-24 07:48 KST 운영 실패).
+    """
+    if closes.empty or closes.index[-1].date() != session:
+        return closes, None
+    previous = market_session.previous_trading_day(session)
+    if len(closes) >= 2 and closes.index[-2].date() >= previous:
+        return closes, None
+    price = _session_close_from_previous(ticker, previous)
+    if price is None:
+        return closes, None
+    stamp = pd.Timestamp(previous)
+    if getattr(closes.index, "tz", None) is not None:
+        stamp = stamp.tz_localize(closes.index.tz)
+    logger.info("[MarketSession] %s 직전 세션 %s 봉 없음 → chart_previous_close 로 보정", ticker, previous)
+    values = closes.tolist()
+    filled = pd.Series([*values[:-1], price, values[-1]],
+                       index=pd.DatetimeIndex([*closes.index[:-1], stamp, closes.index[-1]]))
+    return filled, "chart_previous_close"
 
 
 def _extract_closes(data: pd.DataFrame, ticker: str) -> pd.Series:
@@ -201,7 +228,7 @@ def _fetch_ticker_safe(
         data = _download_ticker(ticker, period)
 
         closes = _extract_closes(data, ticker)
-        filled = None
+        filled = previous_filled = None
         if session_date is not None:
             requested = date.fromisoformat(session_date)
             closes = closes[[stamp.date() <= requested for stamp in closes.index]]
@@ -215,7 +242,9 @@ def _fetch_ticker_safe(
 
         done, dropped = _completed_view(closes, now)
         if fill_blank and session_date is None:
-            done, filled = _fill_blank_session(done, ticker, market_session.expected_session(now))
+            expected = market_session.expected_session(now)
+            done, filled = _fill_blank_session(done, ticker, expected)
+            done, previous_filled = _fill_missing_previous(done, ticker, expected)
         if completed_only:
             if done.empty:
                 raise ValueError("completed market session missing")
@@ -234,6 +263,8 @@ def _fetch_ticker_safe(
             result["previous_session"] = closes.index[-2] if len(closes) >= 2 else None
             if filled:
                 result["close_source"] = filled
+            if previous_filled:
+                result["previous_close_source"] = previous_filled
             if not done.empty:
                 done_curr, done_prev, done_pct = _close_values(done)
                 result["completed"] = {
@@ -313,7 +344,7 @@ def _session_iso(stamp) -> str | None:
 
 
 def _close_source(data: dict) -> dict:
-    return {"close_source": data["close_source"]} if data.get("close_source") else {}
+    return {key: data[key] for key in ("close_source", "previous_close_source") if data.get(key)}
 
 
 def _market_provenance(key: str, ticker: str, field: str, data: dict, value) -> dict:

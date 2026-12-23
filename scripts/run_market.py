@@ -42,7 +42,7 @@ from datetime import date
 from pathlib import Path
 
 # DN2026_0144: 세션 반복 판정 기준을 직전 발행 회차로 변경.
-VERSION = "1.31.0"
+VERSION = "1.31.1"
 
 
 def _ensure_repo_root_on_path() -> None:
@@ -673,7 +673,7 @@ def step_data(episode_date: str, logger_inst) -> None:
             f"dropped_in_progress={_ms['in_progress_bar_dropped']} "
             f"match={_ms['equity_session_match']} repeat={_ms['repeat_of_previous']} "
             f"would_block={_ms['would_block']} would_skip={_ms['would_skip']} "
-            f"filled={','.join(sorted(k for k, v in source_status.items() if v.get('close_source'))) or 'none'}",
+            f"filled={','.join(sorted(k for k, v in source_status.items() if v.get('close_source') or v.get('previous_close_source'))) or 'none'}",
         )
         resolved_payload["data_quality"] = data_quality
 

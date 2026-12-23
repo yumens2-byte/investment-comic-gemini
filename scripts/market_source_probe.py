@@ -96,7 +96,8 @@ def session_evidence(now):
         "aligned": alignment["aligned"], "mismatched": alignment["mismatched"],
         "spy_change": values["spy_change"], "nasdaq_change": values["nasdaq_change"],
         "vix": vix, "vix_source": vix_sources["vix"].get("close_source", "daily_bar"),
-        "filled": sorted(k for k, v in sources.items() if v.get("close_source")),
+        "filled": sorted(k for k, v in sources.items()
+                         if v.get("close_source") or v.get("previous_close_source")),
     }
     return safe_json(evidence)
 
