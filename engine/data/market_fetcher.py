@@ -20,7 +20,7 @@ import logging
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from concurrent.futures import TimeoutError as FuturesTimeoutError
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from math import isfinite
 
 import pandas as pd
@@ -41,6 +41,8 @@ _TOTAL_TIMEOUT_SEC = 45
 # DN2026_0138: 정규장 세션 가드 대상(미국 주식 지수). BTC·환율은 24시간 시장이라 제외.
 _EQUITY_TICKERS = {"spy_change": "SPY", "nasdaq_change": "^IXIC"}
 _VIX_TICKER = "^VIX"
+# VIX 정규 산출은 주식 마감 15분 뒤(16:15)까지다. 마지막 산출이 16:14 분에 찍히는 경우까지만 인정한다.
+_VIX_EXTRA_SESSION = timedelta(minutes=14)
 # DN2026_0146: 전일 종가와 그 세션 마지막 5분봉의 허용 차이(실측 0.06%). 넘으면 다른 세션 값으로 본다.
 _PREVIOUS_CLOSE_TOLERANCE = 0.01
 _SESSION_REFETCH_ATTEMPTS = 2
@@ -97,7 +99,10 @@ def _session_close_from_quote(ticker: str, session: date) -> float | None:
     if not _valid_price(price) or not isinstance(stamp, datetime) or stamp.tzinfo is None:
         return None
     stamp = stamp.astimezone(market_session.NEW_YORK)
-    if stamp.date() != session or stamp < market_session.regular_close(session):
+    settled = market_session.regular_close(session)
+    if ticker == _VIX_TICKER:
+        settled += _VIX_EXTRA_SESSION
+    if stamp.date() != session or stamp < settled:
         logger.warning("[MarketSession] %s 정규장 가격 시각 %s — 세션 %s 종가로 쓰지 않음",
                        ticker, stamp.strftime("%Y-%m-%d %H:%M"), session)
         return None

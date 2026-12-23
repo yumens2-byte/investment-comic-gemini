@@ -7,6 +7,7 @@
 - `market_session` v1.1.0: NYSE 거래일·조기 폐장 계산(기존 의존성 pandas 사용), `expected_session`. 판정에 `expected_session_date` 추가, 있어야 할 세션이 아니면 반복으로 보지 않고 `would_block`
 - `market_fetcher` v1.2.0: 정렬 기준을 두 지수의 최댓값 → 있어야 할 세션으로 변경, 직전 거래일 봉 확인, 첫 수집 실패 종목도 재조회, 빈 최신 봉을 정규장 가격으로 보정(SPY·Nasdaq·VIX, enforce만)
 - VIX는 새벽 거래로 정규장 가격이 다음 세션으로 넘어가면 전일 종가를 5분봉과 대조해 사용
+- VIX 정규장 가격은 VIX 산출 종료(16:15) 기준으로 판정, `requirements.txt` yfinance 하한 1.9.0(운영 설치 버전과 같음)
 - `yfinance_client.regular_market_quote`·`previous_close_quote` 추가
 - 운영 러너 실측(12-23 20:58 KST, DB 쓰기 없음): SPY·Nasdaq 12-22 일봉 종가 null, VIX 12-22 봉 없음 확인
 - `run_market` v1.31.0: 로그와 실패 메시지에 기준 세션·보정 항목 표시

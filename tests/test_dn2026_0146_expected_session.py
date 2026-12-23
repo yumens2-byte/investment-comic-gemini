@@ -349,3 +349,27 @@ def test_previous_close_quote_reads_day_meta_and_session_bar(monkeypatch):
         "price": 17.35, "time": ny(12, 23, 6, 45), "intraday_close": 17.36}
     # 전일 종가 메타는 1일 조회에서만 직전 세션을 뜻한다.
     assert ticker.history.call_args_list[0].kwargs["period"] == "1d"
+
+
+@pytest.mark.parametrize("stamp, accepted", [
+    (ny(12, 22, 16, 5), False),      # 주식은 마감, VIX 는 아직 산출 중
+    (ny(12, 22, 16, 13), False),
+    (ny(12, 22, 16, 14), True),
+    (ny(12, 22, 16, 15), True),
+])
+def test_vix_quote_waits_for_its_own_close(monkeypatch, stamp, accepted):
+    monkeypatch.setattr(market_fetcher, "_regular_market_quote", lambda t: quote(17.35, stamp))
+    close = market_fetcher._session_close_from_quote("^VIX", date(2026, 12, 22))
+    assert close == (17.35 if accepted else None)
+    assert market_fetcher._session_close_from_quote("SPY", date(2026, 12, 22)) == 17.35
+
+
+def test_yfinance_floor_keeps_one_day_metadata():
+    from pathlib import Path
+
+    from packaging.requirements import Requirement
+
+    lines = [line.split("#")[0].strip() for line in Path("requirements.txt").read_text().splitlines()]
+    found = [Requirement(line) for line in lines if line.startswith("yfinance")]
+    assert len(found) == 1
+    assert not found[0].specifier.contains("0.2.66") and found[0].specifier.contains("1.9.0")
