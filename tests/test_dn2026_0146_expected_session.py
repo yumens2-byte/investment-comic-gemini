@@ -373,3 +373,80 @@ def test_yfinance_floor_keeps_one_day_metadata():
     found = [Requirement(line) for line in lines if line.startswith("yfinance")]
     assert len(found) == 1
     assert not found[0].specifier.contains("0.2.66") and found[0].specifier.contains("1.9.0")
+
+
+# ── 12-24 07:48 KST 운영 실패(run 51456733385): 최신 봉은 있고 직전(12-22) 봉이 계속 비어 있음 ──
+NOW_1224 = datetime(2026, 12, 23, 22, 48, tzinfo=timezone.utc)
+SPY_GAP = [("2026-12-18", 727.39), ("2026-12-21", 731.48), ("2026-12-23", 734.44)]
+NDQ_GAP = [("2026-12-18", 24888.1797), ("2026-12-21", 25017.2793), ("2026-12-23", 25028.963)]
+CLOSE_1223 = ny(12, 23, 16, 0)
+PREVIOUS = {
+    "SPY": {"price": 728.7, "time": CLOSE_1223, "intraday_close": 728.68},
+    "^IXIC": {"price": 24745.98, "time": ny(12, 23, 17, 15), "intraday_close": 24742.15625},
+}
+
+
+def _previous_gap(monkeypatch, previous, *, frames=None, quotes=None, now=NOW_1224):
+    from engine.data import yfinance_client
+
+    asked = []
+
+    def lookup(ticker, session, **kwargs):
+        asked.append((ticker, session.isoformat()))
+        return previous.get(ticker) or {"price": None, "time": None, "intraday_close": None}
+
+    monkeypatch.setattr(yfinance_client, "previous_close_quote", lookup)
+    result = collect(monkeypatch, frames or {"SPY": SPY_GAP, "^IXIC": NDQ_GAP}, quotes, now=now)
+    return (*result, asked)
+
+
+def test_missing_previous_bar_is_recovered(monkeypatch):
+    market, status, summary, verdict, waits, asked = _previous_gap(monkeypatch, PREVIOUS)
+    assert market["spy_change"] == round((734.44 - 728.7) / 728.7 * 100, 4) == 0.7877
+    assert market["nasdaq_change"] == round((25028.963 - 24745.98) / 24745.98 * 100, 4) == 1.1436
+    assert summary["aligned"] is True and waits == []
+    meta = status["spy_change"]
+    assert (meta["market_session_date"], meta["previous_session_date"]) == ("2026-12-23", "2026-12-22")
+    assert meta["previous_close_source"] == "chart_previous_close" and "close_source" not in meta
+    assert meta["completed_session"]["value"] == 0.7877
+    assert verdict["would_block"] is False and verdict["repeat_of_previous"] is False
+    assert sorted(asked) == [("SPY", "2026-12-22"), ("^IXIC", "2026-12-22")]
+
+
+@pytest.mark.parametrize("bad", [
+    {"price": 731.48, "time": CLOSE_1223, "intraday_close": 728.68},    # 12-21 종가(0.38% 차이)
+    {"price": 728.7, "time": CLOSE_1223, "intraday_close": None},
+    {"price": 728.7, "time": ny(12, 24, 9, 31), "intraday_close": 728.68},  # 다음 세션으로 넘어감
+    {"price": None, "time": CLOSE_1223, "intraday_close": 728.68},
+])
+def test_unproven_previous_close_still_blocks(monkeypatch, bad):
+    market, _, summary, _, _, _ = _previous_gap(monkeypatch, {**PREVIOUS, "SPY": bad})
+    assert market["spy_change"] is None and summary["mismatched"] == ["spy_change"]
+    assert market["nasdaq_change"] == 1.1436
+
+
+def test_blank_latest_and_missing_previous_are_both_recovered(monkeypatch):
+    frames = {"SPY": SPY_GAP[:2], "^IXIC": NDQ_GAP[:2]}
+    quotes = {"SPY": quote(734.44, CLOSE_1223), "^IXIC": quote(25028.963, ny(12, 23, 17, 15))}
+    market, status, summary, _, _, _ = _previous_gap(
+        monkeypatch, PREVIOUS, frames=frames, quotes=quotes)
+    assert summary["aligned"] is True and market["spy_change"] == 0.7877
+    assert status["spy_change"]["close_source"] == "regular_market_price"
+    assert status["spy_change"]["previous_close_source"] == "chart_previous_close"
+
+
+def test_complete_bars_never_ask_for_previous_close(monkeypatch):
+    _, _, summary, _, _, asked = _previous_gap(
+        monkeypatch, PREVIOUS, frames={"SPY": SPY, "^IXIC": NDQ}, now=RUN2)
+    assert summary["aligned"] is True and asked == []
+
+
+def test_shadow_does_not_recover_previous_close(monkeypatch):
+    from engine.data import yfinance_client
+
+    asked = MagicMock()
+    monkeypatch.setattr(yfinance_client, "previous_close_quote", asked)
+    monkeypatch.setattr(market_fetcher, "_download_ticker",
+                        lambda t, p: frame({"SPY": SPY_GAP}.get(t, NDQ_GAP)))
+    market_fetcher.fetch_all(source_status={}, completed_only=False, now=NOW_1224)
+    asked.assert_not_called()

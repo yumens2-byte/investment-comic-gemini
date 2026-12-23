@@ -1,5 +1,19 @@
 # 변경 이력
 
+## 2026-12-24 — 종가 이중화 (DN2026_0147)
+
+- `secondary_close` v1.0.0 신규: FRED NASDAQCOM·VIXCLS, Cboe VIX 공식 파일, FMP SPY(`FMP_API_KEY` 등록 시). 요청한 날짜 값만 반환
+- `market_fetcher` v1.4.0: 직전 세션 종가를 Yahoo와 둘째 채널로 교차 확인(다르면 중단), 최신 종가도 Yahoo 경로가 모두 비면 둘째 채널 사용, 일봉 조회가 통째로 실패해도 복구 시도
+- `run_market.yml`·`market_source_probe.yml`: 선택 Secret `FMP_API_KEY` 전달. enforce 모드에만 적용
+
+## 2026-12-24 — 직전 거래일 봉 누락 복구 (DN2026_0146 후속)
+
+배경: 12-24 07:48 KST Run Market(run 51456733385)이 STEP 2 실패. Yahoo 가 12-22 봉을 다음 날에도 채우지 않아 12-23 등락률의 직전 종가가 없었다. 12-23 반영분은 이 경우를 차단만 했다.
+
+- `market_fetcher` v1.3.0: 바로 앞 거래일 봉이 빠지면 1일 조회의 전일 종가로 보정(최신 세션 시각 + 직전 세션 5분봉과 0.1% 이내, enforce만)
+- `run_market` v1.31.1: 로그 `filled` 에 직전 종가 보정 포함
+- `market_source_probe`: 직전 세션 종가 근거 기록
+
 ## 2026-12-23 — 있어야 할 미국 세션 기준 판정·빈 최신 봉 보정 (DN2026_0146)
 
 배경: 12-23 Run Market 1차는 Nasdaq 12-22·SPY 12-21로 STEP 2 실패, 재실행은 둘 다 12-21이라 정렬 통과 후 같은 세션 반복으로 조용히 생략(실행 결과는 success, 회차 없음). 12-16도 같은 형태.

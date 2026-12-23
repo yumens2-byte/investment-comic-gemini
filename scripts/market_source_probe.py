@@ -12,7 +12,14 @@ from importlib.metadata import version
 from math import isfinite
 from pathlib import Path
 
-from engine.data import feargreed_fetcher, fred_fetcher, market_fetcher, market_session
+from engine.data import (
+    feargreed_fetcher,
+    fred_fetcher,
+    market_fetcher,
+    market_session,
+    secondary_close,
+    yfinance_client,
+)
 from engine.data.critical_fallback_resolver import resolve_critical_fallbacks
 
 KST = timezone(timedelta(hours=9))
@@ -72,6 +79,20 @@ def session_evidence(now):
         row["regular_price"] = quote.get("price")
         row["regular_time"] = stamp.isoformat() if stamp else None
         row["quote_usable"] = market_fetcher._session_close_from_quote(ticker, expected) is not None
+        try:
+            before = yfinance_client.previous_close_quote(
+                ticker, market_session.previous_trading_day(expected))
+            row["previous_close"] = {"price": before["price"], "intraday_close": before["intraday_close"],
+                                     "time": before["time"].isoformat() if before["time"] else None}
+        except Exception as exc:
+            row["previous_close"] = {"error": type(exc).__name__}
+        # DN2026_0147: 운영과 같은 함수로 둘째 채널이 두 세션 값을 주는지 기록한다.
+        row["secondary"] = {
+            name: secondary_close.dated_close(ticker, day)
+            for name, day in (("expected", expected),
+                              ("previous", market_session.previous_trading_day(expected)))}
+        row["previous_resolved"] = market_fetcher._previous_session_close(
+            ticker, market_session.previous_trading_day(expected))
         evidence["tickers"][ticker] = row
     sources = {}
     values = market_fetcher.fetch_all(source_status=sources, completed_only=True, now=now)
@@ -79,11 +100,14 @@ def session_evidence(now):
     vix = market_fetcher.fetch_macro_overrides(
         source_status=vix_sources, vix_session=expected.isoformat(), fill_blank=True, now=now)["vix"]
     alignment = market_fetcher.align_equity_sessions(values, sources, attempts=0, now=now)
+    evidence["previous_sources"] = {key: sources.get(key, {}).get("previous_close_source")
+                                    for key in ("spy_change", "nasdaq_change")}
     evidence["enforce"] = {
         "aligned": alignment["aligned"], "mismatched": alignment["mismatched"],
         "spy_change": values["spy_change"], "nasdaq_change": values["nasdaq_change"],
         "vix": vix, "vix_source": vix_sources["vix"].get("close_source", "daily_bar"),
-        "filled": sorted(k for k, v in sources.items() if v.get("close_source")),
+        "filled": sorted(k for k, v in sources.items()
+                         if v.get("close_source") or v.get("previous_close_source")),
     }
     return safe_json(evidence)
 

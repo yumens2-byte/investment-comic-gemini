@@ -25,8 +25,10 @@ sys.modules["engine.common.supabase_client"] = _mock_sb_module
 
 @pytest.fixture(autouse=True)
 def _no_live_market_quote(monkeypatch):
-    """STD-TEST-14: 정규장 가격 보정(DN2026_0146)이 테스트에서 실제 Yahoo 를 부르지 않게 한다."""
-    from engine.data import yfinance_client
+    """STD-TEST-14: 종가 보정(DN2026_0146·0147)이 테스트에서 실제 외부 채널을 부르지 않게 한다."""
+    from engine.data import secondary_close, yfinance_client
+
+    monkeypatch.setattr(secondary_close, "dated_close", lambda *args, **kwargs: None)
 
     monkeypatch.setattr(yfinance_client, "regular_market_quote",
                         lambda *args, **kwargs: {"price": None, "time": None})
