@@ -30,7 +30,7 @@ from engine.common.retry import api_retry
 from engine.data import market_session, yfinance_client
 from engine.data.source_provenance import provenance
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 
 logger = logging.getLogger(__name__)
 
@@ -73,6 +73,47 @@ def _fetch_btc_usd_fallback() -> float:
     return float(amount)
 
 
+def _regular_market_quote(ticker: str) -> dict | None:
+    """정규장 가격 조회. 실패는 None — 보정을 못 할 뿐 기존 수집 결과는 유지한다."""
+    try:
+        return yfinance_client.regular_market_quote(ticker, timeout=_TICKER_TIMEOUT_SEC)
+    except Exception as exc:
+        logger.warning("[yfinance] %s 정규장 가격 조회 실패: %s", ticker, type(exc).__name__)
+        return None
+
+
+def _session_close_from_quote(ticker: str, session: date) -> float | None:
+    """DN2026_0146: 정규장 가격이 정확히 그 세션의 마감 이후 값일 때만 종가로 인정한다."""
+    quote = _regular_market_quote(ticker) or {}
+    price, stamp = quote.get("price"), quote.get("time")
+    if (not isinstance(price, (int, float)) or isinstance(price, bool)
+            or not isfinite(price) or price <= 0):
+        return None
+    if not isinstance(stamp, datetime) or stamp.tzinfo is None:
+        return None
+    stamp = stamp.astimezone(market_session.NEW_YORK)
+    if stamp.date() != session or stamp < market_session.regular_close(session):
+        logger.warning("[MarketSession] %s 정규장 가격 시각 %s — 세션 %s 종가로 쓰지 않음",
+                       ticker, stamp.strftime("%Y-%m-%d %H:%M"), session)
+        return None
+    return float(price)
+
+
+def _fill_blank_session(closes: pd.Series, ticker: str, session: date) -> tuple[pd.Series, bool]:
+    """공급사가 비워 둔 최신 완료 세션을 정규장 가격으로 채운다 (DN2026_0146, enforce 전용)."""
+    if not closes.empty and closes.index[-1].date() >= session:
+        return closes, False
+    price = _session_close_from_quote(ticker, session)
+    if price is None:
+        return closes, False
+    stamp = pd.Timestamp(session)
+    if getattr(closes.index, "tz", None) is not None:
+        stamp = stamp.tz_localize(closes.index.tz)
+    logger.info("[MarketSession] %s 세션 %s 일봉 종가 없음 → 정규장 가격으로 보정", ticker, session)
+    filled = pd.Series([*closes.tolist(), price], index=pd.DatetimeIndex([*closes.index, stamp]))
+    return filled, True
+
+
 def _extract_closes(data: pd.DataFrame, ticker: str) -> pd.Series:
     """Return non-null yfinance closes, including yfinance 0.2.x MultiIndex frames."""
     if isinstance(data.columns, pd.MultiIndex):
@@ -107,6 +148,7 @@ def _fetch_ticker_safe(
     with_source: bool = False,
     session_date: str | None = None,
     completed_only: bool = False,
+    fill_blank: bool = False,
     now: datetime | None = None,
 ) -> dict:
     """
@@ -114,15 +156,19 @@ def _fetch_ticker_safe(
     데이터 부족/일시 장애는 3회 재시도 후 None 딕셔너리 반환.
 
     completed_only=True (DN2026_0138): 진행 중인 당일 봉을 버리고 완료 세션 종가만 쓴다.
+    fill_blank=True (DN2026_0146): 있어야 할 세션의 종가가 비었으면 정규장 가격으로 보정한다.
     with_source=True 면 적용 여부와 무관하게 완료 세션 기준 값도 "completed" 로 함께 돌려준다.
     """
     try:
         data = _download_ticker(ticker, period)
 
         closes = _extract_closes(data, ticker)
+        filled = False
         if session_date is not None:
             requested = date.fromisoformat(session_date)
             closes = closes[[stamp.date() <= requested for stamp in closes.index]]
+            if fill_blank and requested == market_session.expected_session(now):
+                closes, filled = _fill_blank_session(closes, ticker, requested)
             if closes.empty or closes.index[-1].date() != requested:
                 raise ValueError("requested market session missing")
 
@@ -130,6 +176,8 @@ def _fetch_ticker_safe(
             raise ValueError(f"close rows missing for {ticker}")
 
         done, dropped = _completed_view(closes, now)
+        if fill_blank and session_date is None:
+            done, filled = _fill_blank_session(done, ticker, market_session.expected_session(now))
         if completed_only:
             if done.empty:
                 raise ValueError("completed market session missing")
@@ -146,6 +194,8 @@ def _fetch_ticker_safe(
         if with_source:
             result["source_session"] = closes.index[-1]
             result["previous_session"] = closes.index[-2] if len(closes) >= 2 else None
+            if filled:
+                result["close_source"] = "regular_market_price"
             if not done.empty:
                 done_curr, done_prev, done_pct = _close_values(done)
                 result["completed"] = {
@@ -190,7 +240,8 @@ def matched_equity_session(source_status: dict) -> str | None:
     return sessions[0] if sessions[0] == sessions[1] else None
 
 
-def fetch_macro_overrides(*, source_status: dict | None = None, vix_session: str | None = None) -> dict[str, float | None]:
+def fetch_macro_overrides(*, source_status: dict | None = None, vix_session: str | None = None,
+                          fill_blank: bool = False, now: datetime | None = None) -> dict[str, float | None]:
     """당일 이벤트 반영용 실시간 매크로 오버라이드 (FRED 지연 보정).
 
     2026-09-03: FRED VIXCLS/DCOILWTICO는 1~수영업일 지연 발표라 급변일 당일의
@@ -204,6 +255,7 @@ def fetch_macro_overrides(*, source_status: dict | None = None, vix_session: str
         options = {"with_source": True} if source_status is not None else {}
         if col == "vix" and vix_session is not None:
             options["session_date"] = vix_session
+            options.update(fill_blank=fill_blank, now=now)
         info = _fetch_ticker_safe(ticker, **options)
         close = info.get("close")
         result[col] = float(close) if close is not None else None
@@ -211,6 +263,7 @@ def fetch_macro_overrides(*, source_status: dict | None = None, vix_session: str
             source_status[col] = provenance(
                 field=col, provider="yfinance", instrument=ticker, value=result[col],
                 session=info.get("source_session"), market_domain="macro",
+                **_close_source(info),
             )
         if close is not None:
             logger.info("[yfinance] macro override %s(%s)=%.4f", col, ticker, close)
@@ -221,10 +274,14 @@ def _session_iso(stamp) -> str | None:
     return stamp.date().isoformat() if hasattr(stamp, "date") else None
 
 
+def _close_source(data: dict) -> dict:
+    return {"close_source": data["close_source"]} if data.get("close_source") else {}
+
+
 def _market_provenance(key: str, ticker: str, field: str, data: dict, value) -> dict:
     """수집 결과 1건의 출처 메타. 주식 지수에는 완료 세션 기준 값도 함께 남긴다(DN2026_0138)."""
     previous = data.get("previous_session")
-    extra: dict = {}
+    extra: dict = _close_source(data)
     completed = data.get("completed")
     if key in _EQUITY_TICKERS and isinstance(completed, dict):
         extra["completed_session"] = {
@@ -254,38 +311,42 @@ def align_equity_sessions(
     sleep=time.sleep,
     now: datetime | None = None,
 ) -> dict:
-    """DN2026_0138 (enforce 전용): SPY·Nasdaq 을 같은 완료 세션으로 맞춘다.
+    """DN2026_0138·0146 (enforce 전용): SPY·Nasdaq 을 있어야 할 완료 세션으로 맞춘다.
 
-    뒤처진 종목만 정해진 횟수만큼 다시 받고, 끝까지 따라오지 못하면 그 종목 값을
-    결측으로 돌려 CriticalDataGate 가 실행을 멈추게 한다. 오래된 세션 값을 최신 세션
-    값과 섞어 발행하지 않는다(STD-DATA-03). 대기 상한 = attempts × wait_sec.
+    기준은 두 지수의 최댓값이 아니라 market_session.expected_session 이다. 등락률은 바로 앞
+    거래일 종가 대비여야 하므로 직전 봉이 빠진 종목도 다시 받는다. 정해진 횟수 안에 맞지 않는
+    종목은 결측으로 돌려 CriticalDataGate 가 실행을 멈추게 한다. 오래된 세션 값을 발행하지
+    않는다(STD-DATA-03). 대기 상한 = attempts × wait_sec.
     """
-    def sessions() -> dict[str, str | None]:
-        return {key: market_session.session_of(source_status.get(key), completed=False)
-                for key in _EQUITY_TICKERS}
+    expected = market_session.expected_session(now)
+    target = expected.isoformat()
+    previous = market_session.previous_trading_day(expected).isoformat()
 
-    current = sessions()
-    known = [value for value in current.values() if value]
-    if len(known) < len(_EQUITY_TICKERS):
-        return {"aligned": False, "refetches": 0, "reason": "session_unknown"}
-    target = max(known)
-    lagging = [key for key, value in current.items() if value != target]
+    def held(key: str) -> tuple[str | None, str | None]:
+        meta = source_status.get(key) or {}
+        return (market_session.session_of(meta, completed=False), meta.get("previous_session_date"))
+
+    lagging = [key for key in _EQUITY_TICKERS if held(key) != (target, previous)]
     refetches = 0
     while lagging and refetches < attempts:
         refetches += 1
         sleep(wait_sec)
         for key in list(lagging):
             ticker = _EQUITY_TICKERS[key]
-            data = _fetch_ticker_safe(ticker, "5d", with_source=True, completed_only=True, now=now)
-            if _session_iso(data.get("source_session")) != target:
+            data = _fetch_ticker_safe(ticker, "5d", with_source=True, completed_only=True,
+                                      fill_blank=True, now=now)
+            sessions = (_session_iso(data.get("source_session")),
+                        _session_iso(data.get("previous_session")))
+            if sessions != (target, previous):
                 continue
             market[key] = data.get("pct_change")
             source_status[key] = _market_provenance(key, ticker, "pct_change", data, market[key])
             lagging.remove(key)
             logger.info("[MarketSession] %s 재조회로 세션 %s 확보 (시도 %d)", ticker, target, refetches)
     for key in lagging:
-        logger.warning("[MarketSession] %s 세션 불일치 — 결측 처리 (기준 %s, 보유 %s)",
-                       _EQUITY_TICKERS[key], target, current[key])
+        session, before = held(key)
+        logger.warning("[MarketSession] %s 세션 불일치 — 결측 처리 (기준 %s·직전 %s, 보유 %s·직전 %s)",
+                       _EQUITY_TICKERS[key], target, previous, session, before)
         market[key] = None
         source_status[key] = {**(source_status.get(key) or {}), "status": "session_mismatch",
                               "value": None, "required_session_date": target}
@@ -327,7 +388,7 @@ def fetch_all(
         def _options(key: str) -> dict:
             options: dict = {"with_source": True} if source_status is not None else {}
             if key in _EQUITY_TICKERS:
-                options.update(completed_only=completed_only, now=now)
+                options.update(completed_only=completed_only, fill_blank=completed_only, now=now)
             return options
 
         future_map = {

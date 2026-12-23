@@ -42,7 +42,7 @@ from datetime import date
 from pathlib import Path
 
 # DN2026_0144: 세션 반복 판정 기준을 직전 발행 회차로 변경.
-VERSION = "1.30.0"
+VERSION = "1.31.0"
 
 
 def _ensure_repo_root_on_path() -> None:
@@ -570,6 +570,7 @@ def step_data(episode_date: str, logger_inst) -> None:
             logger_inst.info(
                 "STEP_2",
                 f"[MarketSession] equity alignment aligned={_alignment.get('aligned')} "
+                f"expected={_alignment.get('target_session')} "
                 f"refetches={_alignment.get('refetches')} "
                 f"mismatched={','.join(_alignment.get('mismatched', [])) or 'none'}",
             )
@@ -581,6 +582,7 @@ def step_data(episode_date: str, logger_inst) -> None:
             _macro_overrides = market_fetcher.fetch_macro_overrides(
                 source_status=_override_status,
                 vix_session=market_fetcher.matched_equity_session(source_status),
+                fill_blank=_session_enforce,
             )
         except Exception as _ov_exc:
             _macro_overrides = {}
@@ -667,16 +669,19 @@ def step_data(episode_date: str, logger_inst) -> None:
             "STEP_2",
             f"[MarketSession] session={_ms['effective_session_date']} "
             f"completed={_ms['completed_session_date']} "
+            f"expected={_ms['expected_session_date']} "
             f"dropped_in_progress={_ms['in_progress_bar_dropped']} "
             f"match={_ms['equity_session_match']} repeat={_ms['repeat_of_previous']} "
-            f"would_block={_ms['would_block']} would_skip={_ms['would_skip']}",
+            f"would_block={_ms['would_block']} would_skip={_ms['would_skip']} "
+            f"filled={','.join(sorted(k for k, v in source_status.items() if v.get('close_source'))) or 'none'}",
         )
         resolved_payload["data_quality"] = data_quality
 
         if os.environ.get("CRITICAL_DATA_GATE_ENABLED", "true").lower() == "true":
             quality = enforce_critical_quality(
                 resolved_payload,
-                context=f"STEP_2 date={episode_date}",
+                context=f"STEP_2 date={episode_date} "
+                        f"expected_session={_ms['expected_session_date']}",
             )
             logger_inst.info(
                 "STEP_2",

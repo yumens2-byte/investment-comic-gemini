@@ -1,5 +1,17 @@
 # 변경 이력
 
+## 2026-12-23 — 있어야 할 미국 세션 기준 판정·빈 최신 봉 보정 (DN2026_0146)
+
+배경: 12-23 Run Market 1차는 Nasdaq 12-22·SPY 12-21로 STEP 2 실패, 재실행은 둘 다 12-21이라 정렬 통과 후 같은 세션 반복으로 조용히 생략(실행 결과는 success, 회차 없음). 12-16도 같은 형태.
+
+- `market_session` v1.1.0: NYSE 거래일·조기 폐장 계산(기존 의존성 pandas 사용), `expected_session`. 판정에 `expected_session_date` 추가, 있어야 할 세션이 아니면 반복으로 보지 않고 `would_block`
+- `market_fetcher` v1.2.0: 정렬 기준을 두 지수의 최댓값 → 있어야 할 세션으로 변경, 직전 거래일 봉 확인, 첫 수집 실패 종목도 재조회, 빈 최신 봉을 정규장 가격으로 보정(SPY·Nasdaq·VIX, enforce만)
+- `yfinance_client.regular_market_quote` 추가
+- `run_market` v1.31.0: 로그와 실패 메시지에 기준 세션·보정 항목 표시
+- `check_daily_publish` v1.0.1: 생략 알림 문구 정정
+- `market_source_probe`: 최신 봉·정규장 가격 근거(`session_evidence`) 기록, DB 쓰기 없음
+- shadow 모드의 발행 값, 워크플로, Variable, 발행 경로 파일 변경 없음
+
 ## 2026-12-22 — 당일 미발행 점검 (ICG 잔여 과제 E)
 
 배경: Watchdog 은 실행된 run 의 실패만 알린다. 12-19 예약 +3시간 16분 지연, 12-22 예약 미발화, 12-14·12-16·12-17 같은 세션 생략은 알림이 없었다.

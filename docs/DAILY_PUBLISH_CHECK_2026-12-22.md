@@ -48,7 +48,7 @@ GitHub Actions run 목록(생성 시각 D-1 21:00Z ~ D KST 자정; Run Market·R
 ## 5. 한계
 
 - 점검기도 cron 이라 지연·미발화될 수 있다. 3회 모두 미발화되면 감지 불가.
-- 거래소 달력이 없어 미국 휴장일 생략과 D형(yfinance 직전 봉) 생략을 구분하지 못한다 → `skipped_same_session` 알림(ℹ️)을 보고 마스터가 판단. 잔여 과제 D 착수 시 보완.
+- (2026-12-23 DN2026_0146 해소: 공급사 지연은 STEP 2 실패 → `run_failed`, `skipped_same_session`은 휴장일·이미 발행한 세션만) 거래소 달력이 없어 미국 휴장일 생략과 D형(yfinance 직전 봉) 생략을 구분하지 못한다 → `skipped_same_session` 알림(ℹ️)을 보고 마스터가 판단. 잔여 과제 D 착수 시 보완.
 
 ## 6. 시험
 

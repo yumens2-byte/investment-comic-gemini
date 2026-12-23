@@ -14,6 +14,7 @@ import logging
 import os
 import tempfile
 import threading
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -93,3 +94,23 @@ def download(*args: Any, **kwargs: Any) -> pd.DataFrame:
     configure_yfinance_cache()
     with _DOWNLOAD_LOCK:
         return yf.download(*args, **kwargs)
+
+
+def regular_market_quote(ticker: str, *, timeout: float = 12) -> dict[str, Any]:
+    """일봉 응답 메타데이터의 정규장 마지막 가격과 그 시각 (DN2026_0146).
+
+    Yahoo 는 최신 완료 세션의 일봉 종가를 비워 보낼 때가 있다. ``yf.download`` 는 메타데이터를
+    돌려주지 않아 Ticker 로 읽는다. 값의 유효성 판정은 호출부가 한다.
+    """
+    import yfinance as yf
+
+    configure_yfinance_cache()
+    with _DOWNLOAD_LOCK:
+        client = yf.Ticker(ticker)
+        client.history(period="5d", interval="1d", timeout=timeout)
+        meta = client.history_metadata or {}
+    stamp = meta.get("regularMarketTime")
+    if isinstance(stamp, (int, float)) and not isinstance(stamp, bool):
+        stamp = datetime.fromtimestamp(stamp, tz=timezone.utc)
+    return {"price": meta.get("regularMarketPrice"),
+            "time": stamp if isinstance(stamp, datetime) else None}

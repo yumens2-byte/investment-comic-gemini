@@ -5,7 +5,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from engine.data import feargreed_fetcher
+from engine.data import feargreed_fetcher, market_fetcher
 from scripts import market_source_probe as probe
 
 
@@ -66,3 +66,20 @@ def test_non_finite_value_becomes_null_not_invalid_json():
         "value": None,
         "list": [None],
     }
+
+
+def test_session_evidence_reports_blank_bar_and_usable_quote(monkeypatch):
+    """DN2026_0146: 빈 최신 봉·정규장 가격을 DB 접근 없이 그대로 기록한다."""
+    import pandas as pd
+
+    rows = pd.DataFrame({"Close": [727.39, 731.48, None]},
+                        index=pd.to_datetime(["2026-12-18", "2026-12-21", "2026-12-22"]))
+    monkeypatch.setattr(market_fetcher, "_download_ticker", lambda ticker, period: rows)
+    monkeypatch.setattr(market_fetcher, "_regular_market_quote", lambda ticker: {
+        "price": 728.70, "time": datetime(2026, 12, 22, 21, 0, tzinfo=timezone.utc)})
+    evidence = probe.session_evidence(datetime(2026, 12, 23, 11, 27, tzinfo=timezone.utc))
+    assert evidence["expected_session"] == "2026-12-22"
+    assert evidence["tickers"]["SPY"]["bars"][-1] == ["2026-12-22", None]
+    assert evidence["tickers"]["SPY"]["quote_usable"] is True
+    assert evidence["enforce"]["aligned"] is True
+    assert evidence["enforce"]["filled"] == ["nasdaq_change", "spy_change"]
