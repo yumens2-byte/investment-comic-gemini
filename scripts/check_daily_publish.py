@@ -26,7 +26,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 KST = ZoneInfo("Asia/Seoul")
 GITHUB_API = "https://api.github.com"
 
@@ -62,7 +62,7 @@ REASON_TEXT = {
     NOT_FIRED: "Run Market 예약 실행 없음 (예약 06:37 KST)",
     RUN_FAILED: "Run Market 예약 실행 실패 (Watchdog 알림 확인)",
     STALLED: "회차는 있으나 발행 전 단계에서 멈춤",
-    SKIPPED_SAME_SESSION: "직전 회차와 같은 미국 세션 → 유료 단계 생략 (휴장일 또는 yfinance 직전 봉)",
+    SKIPPED_SAME_SESSION: "직전 발행 회차와 같은 미국 세션 → 유료 단계 생략 (휴장일 또는 이미 발행한 세션)",
     NO_EPISODE_UNKNOWN: "실행 성공, 생략 기록 없음, 회차 없음",
 }
 
@@ -71,7 +71,7 @@ ACTION_TEXT = {
     NOT_FIRED: "Run Market 수동 실행 여부 판단",
     RUN_FAILED: "실패 run 로그 확인",
     STALLED: "회차 상태와 Resume·Publish 로그 확인",
-    SKIPPED_SAME_SESSION: "미국 휴장일인지 확인. 거래일이면 D형(직전 봉) 사례",
+    SKIPPED_SAME_SESSION: "조치 불필요. 공급사 지연은 run_failed 로 구분됨 (DN2026_0146)",
     NO_EPISODE_UNKNOWN: "Run Market 로그(gate·preflight) 확인",
 }
 

@@ -235,7 +235,9 @@ def test_unpublished_snapshot_no_longer_marks_repeat(monkeypatch):
               for field in market_session.EQUITY_FIELDS}
     record = market_session.evaluate(status, mode="enforce", previous_session=previous,
                                      now=datetime(2026, 12, 16, 7, 45, tzinfo=timezone.utc))
-    assert record["repeat_of_previous"] is False
+    assert record["repeat_of_previous"] is not True
+    # DN2026_0146: 12-16 에 있어야 할 세션은 12-15 이므로 12-14 세션은 생략이 아니라 중단 대상이다.
+    assert record["expected_session_date"] == "2026-12-15" and record["would_block"] is True
 
 
 def test_published_same_session_still_repeats(monkeypatch):
@@ -249,7 +251,8 @@ def test_published_same_session_still_repeats(monkeypatch):
     status = {field: {"market_session_date": "2026-12-16",
                       "completed_session": {"market_session_date": "2026-12-16"}}
               for field in market_session.EQUITY_FIELDS}
-    record = market_session.evaluate(status, mode="enforce", previous_session=previous)
+    record = market_session.evaluate(status, mode="enforce", previous_session=previous,
+                                     now=datetime(2026, 12, 17, 20, 44, tzinfo=timezone.utc))
     assert record["repeat_of_previous"] is True
 
 
@@ -264,4 +267,5 @@ def test_previous_session_unknown_is_none(monkeypatch, data):
 
 
 def test_run_market_declares_version():
-    assert run_market.VERSION == "1.30.0"
+    # STD-CI-07: 버전 문자열을 고정하지 않고 하한만 본다.
+    assert tuple(map(int, run_market.VERSION.split("."))) >= (1, 30, 0)

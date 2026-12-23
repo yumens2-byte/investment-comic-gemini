@@ -51,5 +51,5 @@ GitHub 예약 실행은 수 시간 늦게 시작되거나 발화하지 않을 �
 - **발행 대상**: 체인(`trigger=chain`)은 Resume가 넘긴 `episode_id`만 발행합니다. 수동 실행에서 `episode_id`를 비우면 KST 당일 `assembled` 회차만 고릅니다. 과거 회차는 `episode_id`를 직접 입력합니다.
 - **당일 미발행 알림**: `🔎 Daily Publish Check`가 KST 당일 발행 여부를 조회해 미발행 사유(예약 미발화·생략·멈춤 등)를 Watchdog과 같은 내부 채널로 알립니다. 재실행은 하지 않습니다.
 - **발행 코드 가드**: `engine/publish/`, `scripts/run_publish.py`, `scripts/publish_preflight.py`, `docs/sql/narrative-publication-state.sql`을 바꾸면 병합 뒤 첫 회차는 수동 발행(`confirm=YES`)이 필요합니다.
-- **시장 세션 가드**: `MARKET_SESSION_GUARD_MODE`(Variable)가 `shadow`(기본)면 판정만 기록하고, `enforce`면 완료 세션 값만 쓰며 세션 불일치는 STEP 2에서 중단합니다.
+- **시장 세션 가드**: `MARKET_SESSION_GUARD_MODE`(Variable)가 `shadow`(기본)면 판정만 기록하고, `enforce`면 있어야 할 완료 세션 값만 씁니다. 최신 일봉이 비면 정규장 가격으로 보정하고, 보정하지 못하면 STEP 2에서 중단합니다(DN2026_0146).
 - **실행 모드**: Run Market·Publish SNS의 `dry_run` 입력은 `auto`·`true`·`false`입니다. 시험 실행은 `true`를 명시합니다.

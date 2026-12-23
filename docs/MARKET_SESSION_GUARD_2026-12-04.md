@@ -16,8 +16,14 @@
 ## 2. 규칙
 
 1. **완료 세션만 종가로 쓴다.** 뉴욕 시각으로 당일 날짜의 봉이고 16:15 이전이면 진행 중으로 본다.
-2. **SPY·Nasdaq·VIX는 같은 세션이어야 한다.** 뒤처진 종목은 20초 간격으로 2회 다시 받고,
-   끝까지 다르면 그 값을 결측으로 돌려 CriticalDataGate가 STEP 2를 중단한다.
+2. **SPY·Nasdaq·VIX는 있어야 할 세션이어야 한다 (2026-12-23 DN2026_0146 변경).** 기준은 미국 거래일로
+   계산한 가장 최근 완료 세션이다(이전: 두 지수 중 더 최근 세션). 등락률은 바로 앞 거래일 종가 대비여야 한다.
+   - 최신 봉의 종가가 비었거나 봉이 없으면 yfinance 메타데이터의 정규장 가격(`regularMarketPrice`)으로 채운다.
+     그 가격의 시각이 해당 세션의 정규장 마감(16:00, 조기 폐장일 13:00, VIX는 14분 뒤) 이후일 때만 쓴다.
+     채운 값은 `source_status.*.close_source=regular_market_price`로 남는다.
+   - VIX는 뉴욕 새벽에도 거래돼 정규장 가격이 다음 세션으로 넘어간다. 이때는 1일 조회의 전일 종가를 쓴다
+     (`chart_previous_close`). 가격 시각이 바로 다음 거래일이고 그 세션 마지막 5분봉과 1% 이내일 때만 인정한다.
+   - 맞지 않는 종목은 20초 간격으로 2회 다시 받고, 끝까지 다르면 결측으로 돌려 CriticalDataGate가 STEP 2를 중단한다.
 3. **`spy_change`·`nasdaq_change`·`vix`는 전날 스냅샷에서 복사하지 않는다.**
 4. **직전 회차와 같은 세션이면 유료 단계를 생략한다.** STEP 3.5 게이트가
    `gate_source=same_session_as_previous`로 `should_run_expensive=false`를 낸다.
@@ -50,7 +56,8 @@ Variable `MARKET_SESSION_GUARD_MODE`로 정한다. `run_market.yml`은
 | `completed_sessions` | 완료 세션 기준 세션 |
 | `in_progress_bar_dropped` | 진행 중 봉이 있었는지 |
 | `equity_session_match` | 완료 세션 기준으로 SPY·Nasdaq이 일치하는지 |
-| `effective_session_date` | 이 스냅샷의 값이 실제로 속한 세션 |
+| `expected_session_date` | 수집 시각에 종가가 있어야 할 세션 (DN2026_0146) |
+| `effective_session_date` | 이 스냅샷의 값이 실제로 속한 세션. enforce에서는 있어야 할 세션일 때만 기록 |
 | `previous_session_date` | episode_date 이전 마지막 `published` 회차의 스냅샷 세션 (2026-12-19 DN2026_0144 변경, 이전: 직전 스냅샷의 세션) |
 | `repeat_of_previous` | 직전 회차와 같은 세션인지 |
 | `would_block`, `would_skip` | enforce였다면 중단·생략됐을지 (shadow 관찰용) |
@@ -83,7 +90,10 @@ Variable을 `shadow`로 바꾸거나 삭제하면 다음 실행부터 기존 동
 
 ## 7. 한계
 
-- 거래소 달력을 쓰지 않는다. 조기 폐장일(13:00)에 13:00 ~ 16:15 사이 실행되면 직전 세션을 쓴다.
+- 거래일은 pandas 휴장일 규칙으로 계산한다(NYSE 2026~2028 공식 일정과 대조, DN2026_0146). 임시 휴장은 담지 않아
+  그날은 STEP 2가 중단된다. 사람이 확인한 뒤 Variable을 `shadow`로 바꿔 실행한다.
+- SPY·Nasdaq의 정규장 가격 보정은 다음 정규장이 열리기 전까지만 가능하다. 그 뒤에는 가격 시각이 새 세션으로 넘어가 중단된다.
+- 조기 폐장일(13:00)에 13:00 ~ 16:15 사이 실행되면 직전 세션을 쓴다.
   틀린 값은 아니고 한 세션 늦은 값이다.
 - 대본의 기준일 표기와 대본 수치의 원 데이터 대조는 다루지 않는다.
 - `--date`로 과거 날짜를 지정해도 yfinance 수집은 현재 값을 받는다(기존 동작).

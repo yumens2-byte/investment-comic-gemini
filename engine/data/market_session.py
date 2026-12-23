@@ -8,17 +8,35 @@ DN2026_0138. 배경 (운영 실측 2026-10-21~12-04):
 이 모듈은 판정만 한다. 적용 여부는 MARKET_SESSION_GUARD_MODE 가 정한다.
   shadow  — 기존 값으로 진행하고 판정만 data_quality.market_session 에 기록 (기본)
   enforce — 완료 세션 값만 사용, 세션 불일치는 결측 처리, 같은 세션 반복은 생성 생략
+
+DN2026_0146: 기준 세션을 "두 지수 중 더 최근 것"이 아니라 미국 거래일로 계산한 "있어야 할 세션"으로
+정한다. 두 지수가 함께 뒤처지면 서로 일치해 통과하고 같은 세션 반복으로 생략되던 문제
+(12-16, 12-23 2차 실행)를 막는다.
 """
 
 from __future__ import annotations
 
 import logging
 import os
-from datetime import date, datetime, time, timezone
+from datetime import date, datetime, time, timedelta, timezone
+from functools import lru_cache
 from typing import Any
 from zoneinfo import ZoneInfo
 
-VERSION = "1.0.0"
+from pandas.tseries.holiday import (
+    AbstractHolidayCalendar,
+    GoodFriday,
+    Holiday,
+    USLaborDay,
+    USMartinLutherKingJr,
+    USMemorialDay,
+    USPresidentsDay,
+    USThanksgivingDay,
+    nearest_workday,
+    sunday_to_monday,
+)
+
+VERSION = "1.1.0"
 
 logger = logging.getLogger(__name__)
 
@@ -26,6 +44,8 @@ NEW_YORK = ZoneInfo("America/New_York")
 # 정규장 16:00 종료 + 공급사 일봉 확정 여유. 이 시각 전의 당일 봉은 진행 중으로 본다.
 # 조기 폐장일(13:00)에는 13:00~16:15 사이 실행이 직전 세션을 쓰게 된다(한 세션 늦을 뿐 틀린 값은 아님).
 SESSION_SETTLED_AT = time(16, 15)
+REGULAR_CLOSE = time(16, 0)
+EARLY_CLOSE = time(13, 0)
 
 MODE_ENV = "MARKET_SESSION_GUARD_MODE"
 MODES = ("shadow", "enforce")
@@ -56,6 +76,69 @@ def is_in_progress(bar_date: date, now: datetime | None = None) -> bool:
     """당일(뉴욕) 봉이고 확정 시각 전이면 진행 중인 봉이다."""
     ny = new_york_now(now)
     return bar_date == ny.date() and ny.time() < SESSION_SETTLED_AT
+
+
+class _NyseHolidays(AbstractHolidayCalendar):
+    """NYSE 정기 휴장일 (DN2026_0146). 2026~2028 공식 일정과 대조한 테스트로 고정한다.
+
+    임시 휴장(국가 애도일 등)은 담지 않는다. 그날은 STEP 2 가 중단되고 사람이 판단한다.
+    """
+
+    rules = [
+        # 토요일 1월 1일은 대체 휴장이 없다(2028 공식 일정).
+        Holiday("New Year", month=1, day=1, observance=sunday_to_monday),
+        USMartinLutherKingJr,
+        USPresidentsDay,
+        GoodFriday,
+        USMemorialDay,
+        Holiday("Juneteenth", month=6, day=19, observance=nearest_workday),
+        Holiday("Independence Day", month=7, day=4, observance=nearest_workday),
+        USLaborDay,
+        USThanksgivingDay,
+        Holiday("Christmas", month=12, day=25, observance=nearest_workday),
+    ]
+
+
+@lru_cache(maxsize=8)
+def _holidays(year: int) -> frozenset[date]:
+    found = _NyseHolidays().holidays(f"{year}-01-01", f"{year}-12-31")
+    return frozenset(stamp.date() for stamp in found)
+
+
+def is_trading_day(day: date) -> bool:
+    return day.weekday() < 5 and day not in _holidays(day.year)
+
+
+def previous_trading_day(day: date) -> date:
+    current = day - timedelta(days=1)
+    while not is_trading_day(current):
+        current -= timedelta(days=1)
+    return current
+
+
+def is_early_close(day: date) -> bool:
+    """13:00 조기 폐장일: 추수감사절 다음 날, 12-24, 7-04 가 평일일 때의 7-03."""
+    if not is_trading_day(day):
+        return False
+    if (day.month, day.day) == (12, 24):
+        return True
+    if (day.month, day.day) == (7, 3):
+        return date(day.year, 7, 4).weekday() < 5
+    return day.month == 11 and day.weekday() == 4 and 23 <= day.day <= 29
+
+
+def regular_close(day: date) -> datetime:
+    """그 거래일 정규장 종료 시각(뉴욕)."""
+    return datetime.combine(day, EARLY_CLOSE if is_early_close(day) else REGULAR_CLOSE, NEW_YORK)
+
+
+def expected_session(now: datetime | None = None) -> date:
+    """지금 종가가 있어야 할 가장 최근 완료 세션 (DN2026_0146)."""
+    ny = new_york_now(now)
+    today = ny.date()
+    if is_trading_day(today) and ny.time() >= SESSION_SETTLED_AT:
+        return today
+    return previous_trading_day(today)
 
 
 def _iso_date(value: Any) -> str | None:
@@ -116,12 +199,15 @@ def evaluate(
     legacy_values = set(legacy.values())
     legacy_match = None not in legacy_values and len(legacy_values) == 1
     enforce = mode == "enforce"
-    effective = completed_session if enforce else (legacy["spy_change"] if legacy_match else None)
+    # DN2026_0146: 서로 일치해도 있어야 할 세션이 아니면 완료 세션으로 인정하지 않는다.
+    expected = expected_session(now).isoformat()
+    completed_current = completed_session == expected
+    effective = (completed_session if completed_current else None) if enforce else (legacy["spy_change"] if legacy_match else None)
     repeat = None
     completed_repeat = None
     if previous_session:
         repeat = effective == previous_session if effective else None
-        completed_repeat = completed_session == previous_session if completed_session else None
+        completed_repeat = completed_session == previous_session if completed_current else None
     return {
         "guard_version": VERSION,
         "mode": mode,
@@ -131,10 +217,11 @@ def evaluate(
         "in_progress_bar_dropped": dropped,
         "equity_session_match": completed_match,
         "completed_session_date": completed_session,
+        "expected_session_date": expected,
         "effective_session_date": effective,
         "previous_session_date": previous_session,
         "repeat_of_previous": repeat,
         # shadow 관찰용: enforce 였다면 일어났을 일
-        "would_block": not completed_match,
+        "would_block": not completed_match or not completed_current,
         "would_skip": bool(completed_repeat),
     }
