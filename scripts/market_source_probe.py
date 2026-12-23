@@ -75,10 +75,14 @@ def session_evidence(now):
         evidence["tickers"][ticker] = row
     sources = {}
     values = market_fetcher.fetch_all(source_status=sources, completed_only=True, now=now)
+    vix_sources = {}
+    vix = market_fetcher.fetch_macro_overrides(
+        source_status=vix_sources, vix_session=expected.isoformat(), fill_blank=True, now=now)["vix"]
     alignment = market_fetcher.align_equity_sessions(values, sources, attempts=0, now=now)
     evidence["enforce"] = {
         "aligned": alignment["aligned"], "mismatched": alignment["mismatched"],
         "spy_change": values["spy_change"], "nasdaq_change": values["nasdaq_change"],
+        "vix": vix, "vix_source": vix_sources["vix"].get("close_source", "daily_bar"),
         "filled": sorted(k for k, v in sources.items() if v.get("close_source")),
     }
     return safe_json(evidence)

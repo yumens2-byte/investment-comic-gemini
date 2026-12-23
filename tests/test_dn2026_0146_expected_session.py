@@ -14,7 +14,10 @@ import pandas as pd
 import pytest
 
 from engine.data import market_fetcher, market_session, snapshot_writer
-from engine.data.yfinance_client import regular_market_quote  # conftest 차단 전 원본
+from engine.data.yfinance_client import (  # conftest 차단 전 원본
+    previous_close_quote,
+    regular_market_quote,
+)
 from scripts import check_major_event_gate as gate
 from tests.test_dn2026_0138_market_session_guard import _run_step_data
 
@@ -274,3 +277,75 @@ def test_quote_failure_does_not_break_collection(monkeypatch):
     monkeypatch.setattr(market_fetcher, "_download_ticker", lambda t, p: frame(SPY[:3]))
     info = market_fetcher._fetch_ticker_safe("SPY", with_source=True, completed_only=True, now=RUN2)
     assert info["source_session"].date() == date(2026, 12, 21)
+
+
+# ── VIX: 새벽 거래로 정규장 가격이 다음 세션으로 넘어간 경우 (러너 실측 12-23 20:58 KST) ──
+VIX_LIVE = [("2026-12-18", 17.39), ("2026-12-21", 17.00), ("2026-12-23", 17.24)]
+
+
+def _vix(monkeypatch, previous, now=RUN2):
+    from engine.data import yfinance_client
+
+    monkeypatch.setattr(market_fetcher, "_download_ticker", lambda t, p: frame(VIX_LIVE))
+    monkeypatch.setattr(market_fetcher, "_regular_market_quote",
+                        lambda t: quote(17.24, ny(12, 23, 6, 43)))
+    monkeypatch.setattr(yfinance_client, "previous_close_quote", lambda *a, **k: previous)
+    status: dict = {}
+    values = market_fetcher.fetch_macro_overrides(
+        source_status=status, vix_session="2026-12-22", fill_blank=True, now=now)
+    return values["vix"], status["vix"]
+
+
+def _previous(price=17.35, stamp=ny(12, 23, 6, 45), intraday=17.36):
+    return {"price": price, "time": stamp, "intraday_close": intraday}
+
+
+def test_vix_uses_previous_close_after_overnight_trading_starts(monkeypatch):
+    value, meta = _vix(monkeypatch, _previous())
+    assert value == 17.35
+    assert meta["status"] == "ok" and meta["market_session_date"] == "2026-12-22"
+    assert meta["close_source"] == "chart_previous_close"
+
+
+@pytest.mark.parametrize("previous", [
+    _previous(price=None),
+    _previous(price=float("nan")),
+    _previous(intraday=None),                       # 대조할 5분봉 없음
+    _previous(price=17.00, intraday=17.36),         # 12-21 종가가 온 경우 (2.07% 차이)
+    _previous(stamp=ny(12, 24, 6, 45)),             # 이틀 뒤 시각이면 12-23 종가일 수 있음
+    _previous(stamp=ny(12, 22, 16, 15)),            # 같은 날이면 전일 종가는 12-21
+    _previous(stamp=None),
+])
+def test_vix_previous_close_is_rejected_without_proof(monkeypatch, previous):
+    value, meta = _vix(monkeypatch, previous)
+    assert value is None and meta["status"] != "ok"
+
+
+def test_previous_close_path_is_vix_only(monkeypatch):
+    from engine.data import yfinance_client
+
+    asked = MagicMock(return_value=_previous())
+    monkeypatch.setattr(yfinance_client, "previous_close_quote", asked)
+    market, _, _, _, _ = collect(monkeypatch, {"SPY": SPY[:3], "^IXIC": NDQ})
+    assert market["spy_change"] is None
+    asked.assert_not_called()
+
+
+def test_previous_close_quote_reads_day_meta_and_session_bar(monkeypatch):
+    from engine.data import yfinance_client
+
+    index = pd.DatetimeIndex(["2026-12-22 16:05", "2026-12-22 16:10", "2026-12-23 03:15"],
+                             tz="America/New_York")
+    ticker = MagicMock()
+    ticker.history_metadata = {"chartPreviousClose": 17.35,
+                               "regularMarketTime": int(ny(12, 23, 6, 45).timestamp())}
+    ticker.history.side_effect = lambda **kw: pd.DataFrame(
+        {"Close": [17.34, 17.36, 17.30]}, index=index)
+    fake = MagicMock()
+    fake.Ticker.return_value = ticker
+    monkeypatch.setitem(__import__("sys").modules, "yfinance", fake)
+    monkeypatch.setattr(yfinance_client, "configure_yfinance_cache", lambda: None)
+    assert previous_close_quote("^VIX", date(2026, 12, 22)) == {
+        "price": 17.35, "time": ny(12, 23, 6, 45), "intraday_close": 17.36}
+    # 전일 종가 메타는 1일 조회에서만 직전 세션을 뜻한다.
+    assert ticker.history.call_args_list[0].kwargs["period"] == "1d"

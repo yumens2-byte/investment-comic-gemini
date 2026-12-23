@@ -29,4 +29,7 @@ def _no_live_market_quote(monkeypatch):
     from engine.data import yfinance_client
 
     monkeypatch.setattr(yfinance_client, "regular_market_quote",
-                        lambda *args, **kwargs: {"price": None, "time": None}, raising=False)
+                        lambda *args, **kwargs: {"price": None, "time": None})
+    monkeypatch.setattr(yfinance_client, "previous_close_quote",
+                        lambda *args, **kwargs: {"price": None, "time": None,
+                                                 "intraday_close": None})

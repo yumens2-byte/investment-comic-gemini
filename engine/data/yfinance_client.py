@@ -14,7 +14,7 @@ import logging
 import os
 import tempfile
 import threading
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -109,8 +109,34 @@ def regular_market_quote(ticker: str, *, timeout: float = 12) -> dict[str, Any]:
         client = yf.Ticker(ticker)
         client.history(period="5d", interval="1d", timeout=timeout)
         meta = client.history_metadata or {}
+    return {"price": meta.get("regularMarketPrice"), "time": _meta_time(meta)}
+
+
+def _meta_time(meta: dict) -> datetime | None:
     stamp = meta.get("regularMarketTime")
     if isinstance(stamp, (int, float)) and not isinstance(stamp, bool):
         stamp = datetime.fromtimestamp(stamp, tz=timezone.utc)
-    return {"price": meta.get("regularMarketPrice"),
-            "time": stamp if isinstance(stamp, datetime) else None}
+    return stamp if isinstance(stamp, datetime) else None
+
+
+def previous_close_quote(ticker: str, session: date, *, timeout: float = 12) -> dict[str, Any]:
+    """1일 조회 메타데이터의 전일 종가와, 대조용으로 ``session`` 의 마지막 5분봉 값 (DN2026_0146).
+
+    VIX 는 뉴욕 새벽에도 거래돼 정규장 가격이 다음 세션 값으로 넘어간다. 그때 직전 세션 종가는
+    여기에만 남는다(운영 러너 실측 2026-12-23). 전일 종가에는 날짜가 없어 5분봉으로 대조한다.
+    """
+    import yfinance as yf
+
+    configure_yfinance_cache()
+    with _DOWNLOAD_LOCK:
+        client = yf.Ticker(ticker)
+        client.history(period="1d", interval="1d", timeout=timeout)
+        meta = dict(client.history_metadata or {})
+        bars = yf.Ticker(ticker).history(period="5d", interval="5m", prepost=False, timeout=timeout)
+    intraday = None
+    if not bars.empty:
+        closes = bars["Close"].tz_convert("America/New_York").dropna()
+        closes = closes[[stamp.date() == session for stamp in closes.index]]
+        intraday = float(closes.iloc[-1]) if not closes.empty else None
+    return {"price": meta.get("chartPreviousClose"), "time": _meta_time(meta),
+            "intraday_close": intraday}

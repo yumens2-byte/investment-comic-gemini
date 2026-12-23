@@ -40,6 +40,9 @@ _TICKER_TIMEOUT_SEC = 12
 _TOTAL_TIMEOUT_SEC = 45
 # DN2026_0138: 정규장 세션 가드 대상(미국 주식 지수). BTC·환율은 24시간 시장이라 제외.
 _EQUITY_TICKERS = {"spy_change": "SPY", "nasdaq_change": "^IXIC"}
+_VIX_TICKER = "^VIX"
+# DN2026_0146: 전일 종가와 그 세션 마지막 5분봉의 허용 차이(실측 0.06%). 넘으면 다른 세션 값으로 본다.
+_PREVIOUS_CLOSE_TOLERANCE = 0.01
 _SESSION_REFETCH_ATTEMPTS = 2
 _SESSION_REFETCH_WAIT_SEC = 20.0
 
@@ -82,14 +85,16 @@ def _regular_market_quote(ticker: str) -> dict | None:
         return None
 
 
+def _valid_price(value) -> bool:
+    return (isinstance(value, (int, float)) and not isinstance(value, bool)
+            and isfinite(value) and value > 0)
+
+
 def _session_close_from_quote(ticker: str, session: date) -> float | None:
     """DN2026_0146: 정규장 가격이 정확히 그 세션의 마감 이후 값일 때만 종가로 인정한다."""
     quote = _regular_market_quote(ticker) or {}
     price, stamp = quote.get("price"), quote.get("time")
-    if (not isinstance(price, (int, float)) or isinstance(price, bool)
-            or not isfinite(price) or price <= 0):
-        return None
-    if not isinstance(stamp, datetime) or stamp.tzinfo is None:
+    if not _valid_price(price) or not isinstance(stamp, datetime) or stamp.tzinfo is None:
         return None
     stamp = stamp.astimezone(market_session.NEW_YORK)
     if stamp.date() != session or stamp < market_session.regular_close(session):
@@ -99,19 +104,47 @@ def _session_close_from_quote(ticker: str, session: date) -> float | None:
     return float(price)
 
 
-def _fill_blank_session(closes: pd.Series, ticker: str, session: date) -> tuple[pd.Series, bool]:
-    """공급사가 비워 둔 최신 완료 세션을 정규장 가격으로 채운다 (DN2026_0146, enforce 전용)."""
+def _session_close_from_previous(ticker: str, session: date) -> float | None:
+    """DN2026_0146 (VIX 전용): 다음 세션 거래가 시작된 뒤 전일 종가로 그 세션 종가를 얻는다.
+
+    가격 시각이 바로 다음 거래일이어야 하고, 그 세션 마지막 5분봉과 차이가 허용 범위 안이어야 한다.
+    """
+    try:
+        quote = yfinance_client.previous_close_quote(ticker, session, timeout=_TICKER_TIMEOUT_SEC)
+    except Exception as exc:
+        logger.warning("[yfinance] %s 전일 종가 조회 실패: %s", ticker, type(exc).__name__)
+        return None
+    price, stamp, intraday = quote.get("price"), quote.get("time"), quote.get("intraday_close")
+    if (not _valid_price(price) or not _valid_price(intraday)
+            or not isinstance(stamp, datetime) or stamp.tzinfo is None):
+        return None
+    quoted_on = stamp.astimezone(market_session.NEW_YORK).date()
+    if (not market_session.is_trading_day(quoted_on)
+            or market_session.previous_trading_day(quoted_on) != session):
+        return None
+    if abs(price - intraday) / intraday > _PREVIOUS_CLOSE_TOLERANCE:
+        logger.warning("[MarketSession] %s 전일 종가가 세션 %s 5분봉과 맞지 않아 쓰지 않음", ticker, session)
+        return None
+    return float(price)
+
+
+def _fill_blank_session(closes: pd.Series, ticker: str, session: date) -> tuple[pd.Series, str | None]:
+    """공급사가 비워 둔 최신 완료 세션을 채운다 (DN2026_0146, enforce 전용). (시계열, 값의 출처)"""
     if not closes.empty and closes.index[-1].date() >= session:
-        return closes, False
+        return closes, None
+    source = "regular_market_price"
     price = _session_close_from_quote(ticker, session)
+    if price is None and ticker == _VIX_TICKER:
+        source = "chart_previous_close"
+        price = _session_close_from_previous(ticker, session)
     if price is None:
-        return closes, False
+        return closes, None
     stamp = pd.Timestamp(session)
     if getattr(closes.index, "tz", None) is not None:
         stamp = stamp.tz_localize(closes.index.tz)
-    logger.info("[MarketSession] %s 세션 %s 일봉 종가 없음 → 정규장 가격으로 보정", ticker, session)
+    logger.info("[MarketSession] %s 세션 %s 일봉 종가 없음 → %s 로 보정", ticker, session, source)
     filled = pd.Series([*closes.tolist(), price], index=pd.DatetimeIndex([*closes.index, stamp]))
-    return filled, True
+    return filled, source
 
 
 def _extract_closes(data: pd.DataFrame, ticker: str) -> pd.Series:
@@ -163,7 +196,7 @@ def _fetch_ticker_safe(
         data = _download_ticker(ticker, period)
 
         closes = _extract_closes(data, ticker)
-        filled = False
+        filled = None
         if session_date is not None:
             requested = date.fromisoformat(session_date)
             closes = closes[[stamp.date() <= requested for stamp in closes.index]]
@@ -195,7 +228,7 @@ def _fetch_ticker_safe(
             result["source_session"] = closes.index[-1]
             result["previous_session"] = closes.index[-2] if len(closes) >= 2 else None
             if filled:
-                result["close_source"] = "regular_market_price"
+                result["close_source"] = filled
             if not done.empty:
                 done_curr, done_prev, done_pct = _close_values(done)
                 result["completed"] = {
@@ -249,7 +282,7 @@ def fetch_macro_overrides(*, source_status: dict | None = None, vix_session: str
     불가능했다 (oil_wti 5일 연속 동일값 정체가 물증). yfinance 실시간 종가를
     1순위로 쓰고, 수집 실패(None) 시 호출부에서 FRED 값을 유지한다.
     """
-    tickers = {"vix": "^VIX", "oil_wti": "CL=F"}
+    tickers = {"vix": _VIX_TICKER, "oil_wti": "CL=F"}
     result: dict[str, float | None] = {}
     for col, ticker in tickers.items():
         options = {"with_source": True} if source_status is not None else {}
