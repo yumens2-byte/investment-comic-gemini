@@ -124,6 +124,79 @@ def test_without_provider_state_quota_is_unchanged(env):
     assert env.openai.call_count == 0
 
 
+def quota_ledger(monkeypatch, rows):
+    table = Mock()
+    for name in ("select", "eq", "order", "limit"):
+        getattr(table, name).return_value = table
+    table.execute.return_value = SimpleNamespace(data=rows)
+    monkeypatch.setattr("engine.common.supabase_client.icg_table", Mock(return_value=table))
+    return table
+
+
+def test_ledger_quota_receipt_resumes_directly_on_openai(env, monkeypatch):
+    """No provider map in the artifact: the last panel budget must not go to Gemini again."""
+    monkeypatch.setenv("ICG_IMAGE_OUTCOME_V3_ENABLED", "true")
+    monkeypatch.setenv("ICG_GENERATION_REVISION", "2")
+    env.out.mkdir(parents=True)
+    (env.out / "P1.png").write_bytes(png())
+    table = quota_ledger(monkeypatch, [{"panel": 2}])
+    preserved, pending = guard_mock(), guard_mock()
+    preserved.reuse.return_value = True
+    monkeypatch.setattr(adapter, "ProductionGenerationGuard", Mock(side_effect=[preserved, pending]))
+    panels = [{"panel_idx": 1, "prompt_text": "one", "ref_image_paths": [env.ref], "reuse_only": True},
+              {"panel_idx": 2, "prompt_text": "two", "ref_image_paths": [env.ref]}]
+    paths, _ = adapter.generate_episode(panels, env.out)
+    assert all(paths)
+    assert env.gemini.call_count == 0 and env.openai.call_count == 1
+    assert env.openai.call_args.args[3] == env.out / "P1.png"
+    filters = [c.args for c in table.eq.call_args_list]
+    assert ("scope", "output/episodes/2026-10-28/panels") in filters
+    assert ("revision", 2) in filters and ("provider_reason", "QUOTA_EXHAUSTED") in filters
+
+
+def test_recovery_revision_quota_continues_on_openai_and_keeps_preserved_panels(env, monkeypatch):
+    """Run 53102265995 with the fallback env present: panel 5 gets a 429 in revision 2."""
+    monkeypatch.setenv("ICG_IMAGE_OUTCOME_V3_ENABLED", "true")
+    monkeypatch.setenv("ICG_GENERATION_REVISION", "2")
+    quota_ledger(monkeypatch, [])
+    env.out.mkdir(parents=True)
+    panels, guards = [], []
+    for idx in (1, 2, 3, 4, 6, 5):
+        guard = guard_mock()
+        guard.reuse.return_value = idx != 5
+        if idx != 5:
+            (env.out / f"P{idx}.png").write_bytes(png())
+        guards.append(guard)  # preserved panels are verified first, then P5
+        panels.append({"panel_idx": idx, "prompt_text": str(idx), "ref_image_paths": [env.ref],
+                       "reuse_only": idx != 5})
+    monkeypatch.setattr(adapter, "ProductionGenerationGuard", Mock(side_effect=guards))
+    env.gemini.side_effect = genai_error(429, "RESOURCE_EXHAUSTED")
+    paths, _ = adapter.generate_episode(sorted(panels, key=lambda p: p["panel_idx"]), env.out)
+    assert all(paths) and env.gemini.call_count == 1 and env.openai.call_count == 1
+    settled = [(c.kwargs["state"], c.kwargs["reason"]) for c in guards[-1].finish_outcome.call_args_list]
+    assert settled == [("failed", "QUOTA_EXHAUSTED"), ("success", None)]
+    assert all(not g.reserve.called for g in guards[:-1])
+
+
+def test_ledger_without_quota_receipt_starts_on_gemini(env, monkeypatch):
+    monkeypatch.setenv("ICG_IMAGE_OUTCOME_V3_ENABLED", "true")
+    quota_ledger(monkeypatch, [])
+    monkeypatch.setattr(adapter, "ProductionGenerationGuard", Mock(return_value=guard_mock()))
+    adapter.generate_episode(
+        [{"panel_idx": 1, "prompt_text": "one", "ref_image_paths": [env.ref]}], env.out)
+    assert env.gemini.call_count == 1 and env.openai.call_count == 0
+
+
+@pytest.mark.parametrize("rows", [None, [{"panel": "2"}], [{}]])
+def test_unreadable_quota_ledger_holds_before_any_paid_call(env, monkeypatch, rows):
+    monkeypatch.setenv("ICG_IMAGE_OUTCOME_V3_ENABLED", "true")
+    quota_ledger(monkeypatch, rows)
+    with pytest.raises(GenerationHold, match="quota ledger"):
+        adapter.generate_episode(
+            [{"panel_idx": 1, "prompt_text": "one", "ref_image_paths": [env.ref]}], env.out)
+    assert env.gemini.call_count == 0 and env.openai.call_count == 0
+
+
 def test_episode_continues_remaining_panels_on_openai_with_gemini_anchor(env, monkeypatch):
     env.gemini.side_effect = [(png(size=(8, 10)), 100, 1290), genai_error(429, "RESOURCE_EXHAUSTED")]
     env.openai.return_value = (png(size=(16, 20), color="blue"), 0.05)
