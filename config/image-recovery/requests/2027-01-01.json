@@ -1,0 +1,26 @@
+{
+  "version": "reviewed-image-recovery-2",
+  "episode_date": "2027-01-01",
+  "episode_id": "ICG-2027-01-01-001",
+  "episode_no": 1,
+  "source_revision": 1,
+  "target_revision": 2,
+  "source_artifact_run_id": "53073521253",
+  "source_script_sha256": "c9f70c0224ba08e427cc0ba5ad66a6280ed2867213533a215c78857eb4b9f8f1",
+  "public_script_sha256": "564ba10ee06b3e6d205de7843d3a3baa14a71d256e53766ff8f8e79c62520f6f",
+  "terminal_token": "f2ad8dbf-c230-40f6-bd62-75608782e908",
+  "terminal_reason": "PROHIBITED_CONTENT",
+  "terminal_cost_usd": 0.0005807999999999999,
+  "success_hashes": {
+    "1": "290e7ba4bf8a1695780a95fc51f8cb0f3c39ee573e95967ac4ff98f2e3eced61",
+    "2": "71892541f7ece2eb6069d9616756e132b610d54157c27be4833c7d7991e11c6b",
+    "3": "f1b11c95b220d8fd22d264026589b62898b4f47e75229201d5dab6e49cd61aea",
+    "4": "54e9e3341f5f43b98f1b7c2a0c46a99cceac6c6a7a1c29a5b194cae48f6e4093",
+    "6": "1d8a58b13dda02b81eb1898ddf154765aecc8fe68bfda995d7a81766ef040828"
+  },
+  "scenes_path": "config/image-recovery/scenes/2027-01-01.json",
+  "scenes_sha256": "f63bdeb8fca60bf1e78b2f49d1d7309c88cbf6e54f2a0eb43503a2a6c152d8a1",
+  "actor": "yumens2-byte",
+  "note": "User asked to resolve the 2027-01-01 panel 5 PROHIBITED_CONTENT hold. Preserve all five successful PNGs; regenerate only the refused panel with a calm non-contact observation of a separate abstract descending chart; require visual review and manual resume.",
+  "preserve_successful_images": true
+}

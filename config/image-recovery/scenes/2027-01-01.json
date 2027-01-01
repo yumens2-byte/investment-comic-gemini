@@ -1,0 +1,24 @@
+{
+  "version": "selective-image-scenes-1",
+  "panels": {
+    "5": {
+      "action": "Iron Securities Nuna stands calm and composed in the corridor, turned toward the separate wall display. She takes one slow deliberate step back from the display to study it from a steadier distance, her gold shield lowered slightly at her left side but still held ready, her silhouette framed by the open doorway, with a small clear space between her and the wall display",
+      "setting": "A quiet fictional corridor beside a digital vault at night, soft amber and cool blue indicator lights, a large abstract unlabelled wall display glowing in the distance with a single red line sloping gently downward, and a heavy vault doorway standing open behind her",
+      "prompt_text": "A quiet fictional corridor beside a digital vault at night, soft amber and cool blue indicator lights, a large abstract unlabelled wall display glowing in the distance with a single red line sloping gently downward, and a heavy vault doorway standing open behind her.\nIron Securities Nuna stands calm and composed in the corridor, turned toward the separate wall display. She takes one slow deliberate step back from the display to study it from a steadier distance, her gold shield lowered slightly at her left side but still held ready, her silhouette framed by the open doorway, with a small clear space between her and the wall display.\nOriginal fictional financial superhero comic illustration. All human characters are adults. Medium wide composition showing her full figure, the open vault doorway and the separate wall display with the softly descending red line. Hero at left facing right toward the wall display. Calm, analytical mood of a single figure reassessing a defensive plan.\nBold precise ink lines, 2D cel-shaded shadows, dark cinematic navy background, desaturated environment and reference-defined red and gold accents.\nPreserve exactly the provided reference identity. Iron Securities Nuna has long dark hair, full red and gold armor, red cape, polygonal gold shield on LEFT arm held slightly lowered, and black rifle in RIGHT hand lowered toward the floor, unfired.\nThe wall display is abstract environmental light, separate from the figure, with no lettering, brand marks or numbers on it. The figure remains composed and keeps a clear open space between herself and the display.\nNo physical contact, attacks, weapon discharge, injury, readable text, numbers, logos, extra characters, extra limbs or watermarks. No photorealism or 3D rendering. Preserve reference anatomy and handedness.",
+      "contract": {
+        "visual_mode": "OBSERVATION",
+        "interaction": "OBSERVE_SEPARATE_DISPLAY",
+        "target_kind": "DISPLAY",
+        "physical_contact": false,
+        "weapon_discharge": false,
+        "injury": "NONE",
+        "required_story_facts": [
+          "nasdaq_line_descends_on_separate_display",
+          "hero_steps_back_without_advancing",
+          "vault_corridor_open_doorway",
+          "doubt_about_perfect_defense"
+        ]
+      }
+    }
+  }
+}
