@@ -1,6 +1,6 @@
 """
 engine/image/openai_client.py
-OpenAI GPT Image 최종 폴백 클라이언트 (Run Market 전용).
+OpenAI GPT Image 최종 폴백 클라이언트 (Run Market · Reviewed Image Recovery).
 
 Gemini 한도/잔액 소진(QUOTA_EXHAUSTED) 이후에만 gemini_client.generate_panel이 호출한다.
 - 키: OPENAI_API_KEY 단독 (OPENAI_ORG_ID/OPENAI_PROJECT_ID는 SDK 선택값).

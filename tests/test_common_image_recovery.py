@@ -209,6 +209,17 @@ def test_common_workflow_is_manual_and_never_uploads_private_candidates():
     assert "$REQUEST_PATH" in commands and "2026-10-21" not in commands
 
 
+def test_recovery_and_run_market_share_the_same_image_fallback_settings():
+    """Run 53102265995: a 429 in recovery had no OpenAI fallback because its env was missing."""
+    def env(name, job):
+        text = Path(f".github/workflows/{name}").read_text()
+        return yaml.load(text, Loader=yaml.BaseLoader)["jobs"][job]["env"]
+    recovery_env, market_env = env("image_recovery.yml", "recovery"), env("run_market.yml", "pipeline")
+    for key in ("OPENAI_API_KEY", "ICG_IMAGE_OPENAI_FALLBACK_ENABLED",
+                "ICG_OPENAI_IMAGE_MODEL", "ICG_OPENAI_IMAGE_QUALITY"):
+        assert recovery_env[key] == market_env[key]
+
+
 def test_image_execution_requires_allowlisted_read_only_preflight(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     calls = []

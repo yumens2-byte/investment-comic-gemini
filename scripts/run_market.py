@@ -42,7 +42,8 @@ from datetime import date
 from pathlib import Path
 
 # DN2026_0144: 세션 반복 판정 기준을 직전 발행 회차로 변경.
-VERSION = "1.31.1"
+# 1.31.2: 이미지 원장에 같은 회차의 Gemini 한도 소진 기록이 있으면 OpenAI로 재개.
+VERSION = "1.31.2"
 
 
 def _ensure_repo_root_on_path() -> None:

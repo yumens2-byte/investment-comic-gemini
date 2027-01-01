@@ -407,6 +407,29 @@ class ProviderState:
         return self._openai
 
 
+def _resume_ledger_quota(state: ProviderState) -> None:
+    """Start on OpenAI when this scope/revision already has a settled quota rejection.
+
+    The artifact's provider map is absent when the rejecting run had no fallback. The
+    durable ledger still knows, and another Gemini call could spend the panel's last budget.
+    """
+    from engine.common.supabase_client import icg_table
+
+    parts = state.output_dir.as_posix().split("/")
+    scope = "/".join(parts[parts.index("output"):]) if "output" in parts else state.output_dir.as_posix()
+    try:
+        rows = icg_table("image_generation_calls").select("panel").eq("scope", scope).eq(
+            "revision", state.revision).eq("provider_reason", QUOTA_REASON).order(
+            "created_at").limit(1).execute().data
+    except Exception as exc:
+        raise GenerationHold("Gemini quota ledger unavailable; provider not called") from exc
+    if not isinstance(rows, list) or any(
+            not isinstance(row, dict) or type(row.get("panel")) is not int for row in rows):
+        raise GenerationHold("Invalid Gemini quota ledger response; provider not called")
+    if rows:
+        state.switch(rows[0]["panel"], QUOTA_REASON)
+
+
 def _openai_attempt(*, panel_idx: int, prompt_text: str, ref_paths: list[Path], output_path: Path,
                     log_path: Path, aspect_ratio: str | None, guard, settle,
                     state: ProviderState, attempt: int) -> tuple[Path | None, float]:
@@ -618,7 +641,7 @@ def generate_panel(
     SDK retries are disabled. Only completed, nonterminal no-image/invalid-image
     responses can retry (at most three calls, also constrained by the ledger).
     Explicit guard injection is for offline tests; production uses its DB guard.
-    With provider_state (Run Market only), a structured Gemini quota rejection settles
+    With provider_state (Run Market and Reviewed Image Recovery), a structured Gemini quota rejection settles
     at zero cost and the same panel continues on the OpenAI fallback.
     """
     output_dir = Path(output_dir)
@@ -947,6 +970,9 @@ def generate_episode(
     if provider_state is None and fallback_enabled():
         logger.warning("[image] OpenAI fallback enabled but OPENAI_API_KEY missing; "
                        "Gemini quota exhaustion keeps the existing HOLD")
+    from engine.image.provider_outcome import outcome_v3_enabled
+    if provider_state is not None and provider_state.active == "gemini" and outcome_v3_enabled():
+        _resume_ledger_quota(provider_state)
     # Verify every protected image before any missing panel can spend money.
     # A missing receipt/file must never fall through to a provider reservation.
     preserved_results = {}
@@ -1014,7 +1040,6 @@ def generate_episode(
                         "cost_complete": len(summary) == len(panels) and all(
                             isinstance(p.get("cost_usd"), (int, float)) for p in summary)}), encoding="utf-8",
         )
-        from engine.image.provider_outcome import outcome_v3_enabled
         if outcome_v3_enabled():
             # Per-execution telemetry never overwrites narrative status or artifact pointers.
             from engine.common.supabase_client import get_client, get_schema

@@ -1,5 +1,13 @@
 # 변경 이력
 
+## 2027-01-01 — 이미지 복구 중 Gemini 한도 소진 대응
+
+배경: 01-01 Run Market(run 53073521253)이 패널 5 `PROHIBITED_CONTENT` 거절로 STEP 6 실패. 검토 복구(run 53102265995)는 패널 5 호출이 HTTP 429로 거절됐고, 복구 워크플로에 OpenAI 폴백 설정이 없어 호출이 `unknown`으로 남아 이후 실행이 모두 차단됐다.
+
+- `image_recovery.yml`: Run Market과 같은 OpenAI 폴백 설정 4개 전달
+- `run_market` v1.31.2 / `gemini_client`: 같은 회차·revision의 원장에 `QUOTA_EXHAUSTED` 기록이 있으면 Gemini를 다시 부르지 않고 OpenAI로 재개(패널당 3회 한도 보존)
+- 폴백을 쓸 수 없을 때의 보류 동작, 콘텐츠 거절 보류 정책, DB 스키마, 발행 경로 파일 변경 없음
+
 ## 2026-12-24 — 종가 이중화 (DN2026_0147)
 
 - `secondary_close` v1.0.0 신규: FRED NASDAQCOM·VIXCLS, Cboe VIX 공식 파일, FMP SPY(`FMP_API_KEY` 등록 시). 요청한 날짜 값만 반환

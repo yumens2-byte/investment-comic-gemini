@@ -31,3 +31,20 @@ If recovery stopped after any revision-2 paid call, use `stage=image` with
 recovery and changing the narrative again. No stage here assembles or publishes.
 Review the resulting panels and continue through the existing dialogue/assembly
 and publication preflight gates separately.
+
+## Gemini quota (HTTP 429) during an image run
+
+Run Market and Reviewed Image Recovery share the same OpenAI fallback settings. With
+`OPENAI_API_KEY` and `ICG_IMAGE_OPENAI_FALLBACK_ENABLED=true`, a structured quota
+rejection is settled as `failed`, cost 0, reason `QUOTA_EXHAUSTED`, and the same panel
+continues on OpenAI. Without a usable fallback the call stays `unknown` and the scope is
+held: a rerun never calls the provider again until the ledger is settled.
+
+Recovery run 53102265995 (2027-01-01) hit that hold because its workflow did not pass
+the fallback settings. To settle such a row, confirm HTTP 429 in the Actions log of that
+exact call, get approval, then record `failed` / cost 0 / `QUOTA_EXHAUSTED`. The zero
+cost is an operating assumption; check it against billing.
+
+Then run Run Market `stage=image` with the same `generation_revision` and the held run
+as `source_artifact_run_id`. A settled quota receipt for that scope and revision starts
+the run directly on OpenAI, so the panel's last call is not spent on Gemini again.
